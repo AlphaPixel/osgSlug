@@ -10,8 +10,8 @@ static const std::string VERT_SHADER = R"(
 
 #pragma osgSlug vertex
 
-osgSlug_VertexResult osgSlug_Vertex(osgSlug_VertexData data) {
-	osgSlug_VertexResult r = osgSlug_VertexDefault(data);
+osgSlug_VertexHookResult osgSlug_VertexHook(osgSlug_VertexHookData data) {
+	osgSlug_VertexHookResult r = osgSlug_VertexDefault(data);
 
 	if(data.effectId == 1) {
 		// Wave: data.pos.x varies smoothly across the string, giving a continuous ripple.

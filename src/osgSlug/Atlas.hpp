@@ -107,16 +107,16 @@ public:
 	// osgx::resolveShaderLibs() against the live osgSlug::Library's catalogs when a Program is
 	// built (createProgram() does this for every unit it links).
 	//
-	// Vertex hook no-op; osgSlug_Vertex() returns osgSlug_VertexDefault(data) - the TRUE
+	// Vertex hook no-op; osgSlug_VertexHook() returns osgSlug_VertexDefault(data) - the TRUE
 	// authored pos/emCoord and the layer's baked em<->world frame, all unchanged.
 	static const std::string SHADER_NOOP_VERTEX_HOOK;
-	// Fragment hook no-op; osgSlug_Fragment() returns coverage unchanged.
+	// Fragment hook no-op; osgSlug_FragmentHook() returns coverage unchanged.
 	static const std::string SHADER_NOOP_FRAGMENT_HOOK;
-	// Default for osgSlug_FragmentExt's pre-discard hook. Always linked as its own shader unit,
+	// Default for osgSlug_FragmentExtHook's pre-discard hook. Always linked as its own shader unit,
 	// independent of fragEffects, so existing custom fragEffects units never need to know this hook
 	// exists.
 	static const std::string SHADER_NOOP_FRAGMENT_EXT_HOOK;
-	// Default for osgSlug_FragmentMask's early (pre-slug_Render) hook. Unlike the two NOOP hooks
+	// Default for osgSlug_MaskHook's early (pre-slug_Render) hook. Unlike the two NOOP hooks
 	// above, this default is NOT a no-op - it IS the real mask coverage evaluation, always
 	// linked as its own shader unit so masking works automatically (no user hook required) and
 	// main() can discard before slug_Render for fragments outside the mask.
@@ -130,7 +130,7 @@ public:
 	static const std::string SHADER_MASK_FRAGMENT_HOOK_DECAL;
 	static const std::string SHADER_ATLAS_TYPES; // AtlasShapeData + the osgSlug::atlas.shapes SSBO only
 	static const std::string SHADER_TYPES; // SHADER_ATLAS_TYPES + LayerData + the osgSlug::layers SSBO
-	// #pragma osgSlug vertex - interface structs/blocks (osgSlug_VertexData/Result, geom/fx
+	// #pragma osgSlug vertex - interface structs/blocks (osgSlug_VertexHookData/Result, geom/fx
 	// out-blocks) PLUS the osgSlug_VertexDefault prototype. Everyone pulls this - it's the whole
 	// contract a vertex hook needs to compile, no second pragma to remember. Body-free itself;
 	// safe for hook units AND both main vertex units (SHADER_VERT/SHADER_VERT_DECAL) to share.
@@ -150,22 +150,20 @@ public:
 	// linked shader objects to define a given function; a hook pulling this by mistake would be
 	// a duplicate-definition link error, since every hook links alongside one of these two units.
 	static const std::string SHADER_VERTEX_MAIN;
-	// #pragma osgSlug fragment_emcoord - struct/interface content ONLY (osgSlug_FragmentData,
-	// geom/fx blocks, the mask UBO, etc.), named after the one function this pragma leaves for
-	// YOU to define: osgSlug_FragmentEmCoord. MUST stay body-free - SHADER_FRAG, both
-	// SHADER_MASK_FRAGMENT_HOOK* units, and SHADER_NOOP_FRAGMENT_EXT_HOOK (and any custom
-	// FragmentExtHook/MaskHook) all pull this and get linked alongside whichever FragmentHook is
-	// active in the same Program; GLSL only allows one linked shader object to define a given
-	// function, so a real osgSlug_FragmentEmCoord body here would duplicate-define against whichever
-	// FragmentHook supplies one. (A 2026-08-10 attempt to bundle a default body into this exact
-	// content broke exactly this way - reverted; see project_shader_lib memory.) Use this pragma
-	// (instead of the merged `fragment` below) when you need custom em-coord behavior, e.g.
-	// tiling.
+	// #pragma osgSlug fragment_emcoord - struct/interface content ONLY (osgSlug_FragmentHookData,
+	// slug_Shape/slug_Fragment, geom/fx blocks, the mask UBO, etc.), named after the one function
+	// this pragma leaves for YOU to define: osgSlug_FragmentEmCoordHook. MUST stay body-free -
+	// SHADER_FRAG, both SHADER_MASK_FRAGMENT_HOOK* units, and SHADER_NOOP_FRAGMENT_EXT_HOOK (and
+	// any custom FragmentExtHook/MaskHook) all pull this and get linked alongside whichever
+	// FragmentHook is active in the same Program; GLSL only allows one linked shader object to
+	// define a given function, so a real osgSlug_FragmentEmCoordHook body here would
+	// duplicate-define against whichever FragmentHook supplies one. Use this pragma (instead of the
+	// merged `fragment` below) when you need custom em-coord behavior, e.g. tiling.
 	static const std::string SHADER_FRAGMENT_EMCOORD;
 	// #pragma osgSlug fragment - SHADER_FRAGMENT_EMCOORD plus a default (identity passthrough)
-	// osgSlug_FragmentEmCoord body, merged into one pragma. This is what most fragment hooks want:
-	// a custom osgSlug_Fragment hook must always define BOTH osgSlug_FragmentEmCoord and
-	// osgSlug_Fragment (linking fails otherwise - the hook unit replaces the whole no-op unit,
+	// osgSlug_FragmentEmCoordHook body, merged into one pragma. This is what most fragment hooks
+	// want: a custom osgSlug_FragmentHook must always define BOTH osgSlug_FragmentEmCoordHook and
+	// osgSlug_FragmentHook (linking fails otherwise - the hook unit replaces the whole no-op unit,
 	// not just one function of it), and most hooks don't care about tiling/em-coord remapping -
 	// this makes that the zero-extra-pragma default instead of a line that's easy to forget.
 	// Safe ONLY because exactly one shader object - the active FragmentHook - may ever pull this
@@ -182,7 +180,8 @@ public:
 	static const std::string SHADER_LIB_FRAGMENT;
 	static const std::string SHADER_LIB_SCANLINE; // evaluate_bezier + intersect_monotonic + scanline_sweep
 	static const std::string SHADER_LIB_MASK; // osgx_SDF_* (osgx/SDF.hpp) + osgSlug_Mask_* impls; opt-in via #pragma osgSlug mask_lib
-	// slug_Render/slug_RenderText + their band/curve-texture helpers, and osgSlug_CoverageFill()
+	// slug_Render/slug_RenderText/slug_RenderStroke + their band/curve-texture helpers (their
+	// slug_Shape/slug_Fragment inputs come from fragment_emcoord), and osgSlug_CoverageFill()
 	// (Slug's own analytic fill test, including the early mask-hook discard) - always linked via
 	// #pragma osgSlug coverage_lib in SHADER_FRAG, and reused verbatim by osgSlug's pick fragment
 	// shader so the two can never compute a different answer for the same fragment. See
@@ -235,7 +234,7 @@ public:
 		// The unit defining main() for the fragment stage, normally SHADER_FRAG. Empty links NO
 		// fragment stage at all: the caller adds its own private one to the returned Program, and
 		// the three fragment hook slots are skipped, since a private fragment shader has no
-		// osgSlug_Fragment/FragmentExt/FragmentMask entry points to substitute.
+		// osgSlug_FragmentHook/FragmentExtHook/MaskHook entry points to substitute.
 		std::string fragMain = {};
 
 		// Defaults for the FragmentHook and MaskHook slots when `hooks` doesn't override them.
@@ -276,8 +275,8 @@ public:
 	// to read them from (static, like createDefaultProgram()); the caller passes them through
 	// explicitly.
 	//
-	// Does NOT consider osgSlug_FragmentExt (glow/halo can make a fragment visible past Slug's own
-	// fill; deliberately out of scope - see SHADER_LIB_COVERAGE's own comment).
+	// Does NOT consider osgSlug_FragmentExtHook (glow/halo can make a fragment visible past Slug's
+	// own fill; deliberately out of scope - see SHADER_LIB_COVERAGE's own comment).
 	static osg::Program* createPickProgram(const HookList& hooks={});
 
 	osg::StateSet* createDefaultStateSet(HookList hooks={}) const;

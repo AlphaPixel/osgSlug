@@ -51,20 +51,20 @@ struct PathDrawableViewportCallback: public osg::NodeCallback {
 // ---------------------------------------------------------------------------
 
 // Preamble shared by all four PathDrawable vertex mains: the points SSBO, the uniforms every
-// mode carries, and the plumbing that puts PathDrawable on the SAME osgSlug_Vertex() hook
+// mode carries, and the plumbing that puts PathDrawable on the SAME osgSlug_VertexHook() hook
 // contract as ShapeDrawable/SubdividedDrawable/DecalDrawable.
 //
 // That contract is the whole point of this string. PathDrawable was built standalone from day one
 // and had no vertex hook at all, so animation that comes almost free on ShapeDrawable (see
 // pyosgslug-zora.py's VERT_EFFECTS) was simply unreachable here, and every attempt to add a
 // specific motion ended up proposing another bespoke uniform pair. A hook unit written against
-// osgSlug_VertexData now links against any of these mains unchanged.
+// osgSlug_VertexHookData now links against any of these mains unchanged.
 //
 // Two notes for hook authors targeting PathDrawable specifically:
 //
 // - gl_InstanceID is readable directly inside the hook (it is an ordinary vertex shader unit in
 //   the same Program), and is the per-particle/per-segment identity. Nothing needs to plumb it
-//   through osgSlug_VertexData - ShapeDrawable's non-instanced draws just read 0 there.
+//   through osgSlug_VertexHookData - ShapeDrawable's non-instanced draws just read 0 there.
 // - osgSlug_Vertex_Rotate/_Scale reconstruct their pivot assuming one em maps to one world unit,
 //   which is not true for Stamp mode (its rate is u_halfWidth * 2). Rotate about
 //   points[gl_InstanceID].xy by hand instead. See SHADER_VERTEX_MAIN's note.
@@ -85,13 +85,13 @@ static const std::string PATH_COMMON = R"GLSL(
 	};
 
 	// Defined by the linked hook or noop unit - see Atlas::createProgram().
-	osgSlug_VertexResult osgSlug_Vertex(osgSlug_VertexData data);
+	osgSlug_VertexHookResult osgSlug_VertexHook(osgSlug_VertexHookData data);
 
 	// Fills the per-corner hook input. Everything a PathDrawable corner genuinely varies
 	// (pos/emCoord/uv, its em<->world frame, and - for the multi-shape Stamp table - the shape
 	// origin) is an argument; the rest come from uniforms and are identical for every instance,
 	// since PathDrawable has no per-layer SSBO to read them from the way SHADER_VERT does.
-	osgSlug_VertexData pathVertexData(
+	osgSlug_VertexHookData pathVertexData(
 		vec3 pos,
 		vec2 emCoord,
 		vec2 uv,
@@ -99,7 +99,7 @@ static const std::string PATH_COMMON = R"GLSL(
 		vec4 axisX,
 		vec4 axisY
 	) {
-		osgSlug_VertexData d;
+		osgSlug_VertexHookData d;
 
 		d.pos = pos;
 		d.emCoord = emCoord;
@@ -314,7 +314,7 @@ static const char* PATH_MITER_MAIN = R"GLSL(
 		vec2 dir = vec2(perp.y, -perp.x); // undo perpOf()
 		float segLen = distance(points[gl_InstanceID].xy, points[gl_InstanceID + 1].xy);
 
-		osgSlug_VertexResult r = osgSlug_Vertex(pathVertexData(
+		osgSlug_VertexHookResult r = osgSlug_VertexHook(pathVertexData(
 			vec3(base + offset, 0.0),
 			uv,
 			uv,
@@ -356,7 +356,7 @@ static const std::string PATH_EM_SCALE = R"GLSL(
 	}
 
 	// Em-per-pixel along each em axis at `pos`. axisX/axisY: xy = unit world direction, w =
-	// worldPerEm along it (the osgSlug_VertexResult frame convention). With world coordinates
+	// worldPerEm along it (the osgSlug_VertexHookResult frame convention). With world coordinates
 	// (a, b) along (axisX, axisY) and screen s = a * vx + b * vy, a = cross(s, vy) / cross(vx, vy),
 	// so |grad a| = |vy| / |det| (and symmetrically for b).
 	vec2 pathEmsPerPixel(vec2 pos, vec4 axisX, vec4 axisY) {
@@ -523,7 +523,7 @@ static const std::string PATH_SLUGGIT_MAIN = R"GLSL(
 
 		// emCoord.x is arc length, not the shape's em-X: PATH_SLUGGIT_FRAG_HOOK rebuilds that from
 		// pathEnd, so a hook's change to emCoord.x moves only a pattern.
-		osgSlug_VertexResult r = osgSlug_Vertex(pathVertexData(
+		osgSlug_VertexHookResult r = osgSlug_VertexHook(pathVertexData(
 			vec3(pos, 0.0),
 			vec2(arcEm, emY),
 			uv,
@@ -612,9 +612,9 @@ static const std::string PATH_SLUGGIT_MAIN = R"GLSL(
 // This is Sluggit's per-FLAVOR default for the FragmentHook slot (Atlas::ProgramSpec::fragHook),
 // not a user hook: a caller's own FragmentHook still substitutes it, and in doing so loses cap
 // coverage entirely (em-X stays the arc length). A Sluggit FragmentHook should define
-// its own osgSlug_FragmentEmCoord the same way this one does.
+// its own osgSlug_FragmentEmCoordHook the same way this one does.
 //
-// osgSlug_FragmentData used to be hand-copied here, because the #pragma below is expanded by
+// osgSlug_FragmentHookData used to be hand-copied here, because the #pragma below is expanded by
 // Atlas.shaders.cpp's own resolver and this file couldn't reach it. Routing PathDrawable's
 // program construction through Atlas::createProgram() closed that gap, so the struct now has
 // exactly one definition again.
@@ -647,7 +647,12 @@ static const char* PATH_SLUGGIT_FRAG_HOOK = R"GLSL(
 		return max(dist, -d * emPerWorld);
 	}
 
-	vec2 osgSlug_FragmentEmCoord(vec2 emCoord, inout vec2 emsPerPixel, int effectId, float time) {
+	vec2 osgSlug_FragmentEmCoordHook(
+		vec2 emCoord,
+		inout vec2 emsPerPixel,
+		int effectId,
+		float time
+	) {
 		float emPerWorld = (u_emCorners.w - u_emCorners.y) / max(2.0 * u_halfWidth, 1e-8);
 		float startIn = pathEndInside(pathEnd.startDist, pathEnd.startRel, pathEnd.startJoin, emPerWorld);
 		float endIn = pathEndInside(pathEnd.endDist, pathEnd.endRel, pathEnd.endJoin, emPerWorld);
@@ -671,7 +676,7 @@ static const char* PATH_SLUGGIT_FRAG_HOOK = R"GLSL(
 		return vec2(emX, emCoord.y);
 	}
 
-	vec4 osgSlug_Fragment(osgSlug_FragmentData data) {
+	vec4 osgSlug_FragmentHook(osgSlug_FragmentHookData data) {
 		return vec4(data.layerColor.rgb, data.fill * data.layerColor.a);
 	}
 )GLSL";
@@ -709,7 +714,7 @@ static const char* PATH_STAMP_VERT = R"GLSL(
 		vec2 emSpan = max(abs(u_emCorners.zw - u_emCorners.xy), vec2(1e-8));
 		vec2 rate = vec2(u_halfWidth * 2.0) / emSpan;
 
-		osgSlug_VertexResult r = osgSlug_Vertex(pathVertexData(
+		osgSlug_VertexHookResult r = osgSlug_VertexHook(pathVertexData(
 			vec3(pos, 0.0),
 			mix(u_emCorners.xy, u_emCorners.zw, q),
 			q,
@@ -793,7 +798,7 @@ static const char* PATH_STAMP_TABLE_VERT = R"GLSL(
 
 		// One shared em->world rate for every shape in the table, by the same reasoning as the
 		// scale above: u_halfWidth * 2 world units per em, rotated with the stamp.
-		osgSlug_VertexResult r = osgSlug_Vertex(pathVertexData(
+		osgSlug_VertexHookResult r = osgSlug_VertexHook(pathVertexData(
 			vec3(pos, 0.0),
 			emPos,
 			q,
@@ -822,7 +827,7 @@ static const char* PATH_STAMP_TABLE_VERT = R"GLSL(
 	}
 )GLSL";
 
-// Stamp-only fragment hook: overrides osgSlug_FragmentEmCoord's emsPerPixel with the analytic,
+// Stamp-only fragment hook: overrides osgSlug_FragmentEmCoordHook's emsPerPixel with the analytic,
 // per-instance value PATH_STAMP_VERT/PATH_STAMP_TABLE_VERT computed (pathStampEmScale), instead
 // of the fwidth(geom.emCoord) Atlas.shaders.cpp main() computes by default - see
 // PATH_EM_SCALE's header comment. Mirrors PATH_SLUGGIT_FRAG_HOOK's emsPerPixel override;
@@ -831,7 +836,7 @@ static const char* PATH_STAMP_TABLE_VERT = R"GLSL(
 // This is Stamp's per-FLAVOR default for the FragmentHook slot (Atlas::ProgramSpec::fragHook),
 // not a user hook: a caller's own FragmentHook still substitutes it, and in doing so gives up the
 // analytic emsPerPixel. A Stamp FragmentHook that cares about AA quality should define its own
-// osgSlug_FragmentEmCoord the same way this one does.
+// osgSlug_FragmentEmCoordHook the same way this one does.
 static const char* PATH_STAMP_FRAG_HOOK = R"GLSL(
 	#version 430 core
 
@@ -841,13 +846,18 @@ static const char* PATH_STAMP_FRAG_HOOK = R"GLSL(
 		flat vec2 emsPerPixel;
 	} pathStampEmScale;
 
-	vec2 osgSlug_FragmentEmCoord(vec2 emCoord, inout vec2 emsPerPixel, int effectId, float time) {
+	vec2 osgSlug_FragmentEmCoordHook(
+		vec2 emCoord,
+		inout vec2 emsPerPixel,
+		int effectId,
+		float time
+	) {
 		emsPerPixel = pathStampEmScale.emsPerPixel;
 
 		return emCoord;
 	}
 
-	vec4 osgSlug_Fragment(osgSlug_FragmentData data) {
+	vec4 osgSlug_FragmentHook(osgSlug_FragmentHookData data) {
 		return vec4(data.layerColor.rgb, data.fill * data.layerColor.a);
 	}
 )GLSL";
@@ -1268,7 +1278,7 @@ void PathDrawable::compile() {
 		// StateSet can be entirely standalone (PathDrawable also supports setAtlas() rather than
 		// atlas->addChild() - see Drawable::getAtlas()'s comment), so unlike ShapeDrawable it may
 		// NOT inherit the null-mask UBO binding from an Atlas ancestor's StateSet. Bind it
-		// explicitly or osgSlug_FragmentMask() reads through an unbound osgSlug_MaskBlock, which
+		// explicitly or osgSlug_MaskHook() reads through an unbound osgSlug_MaskBlock, which
 		// is undefined behavior the moment this shader links against SHADER_FRAG.
 		ss->setAttributeAndModes(atlas->getNullMask()->getBinding(), osg::StateAttribute::ON);
 
@@ -1435,11 +1445,12 @@ void PathDrawable::compile() {
 	ss->setAttributeAndModes(prog, osg::StateAttribute::ON);
 	ss->setAttributeAndModes(_ssboBinding, osg::StateAttribute::ON);
 	// Matches Atlas::createDefaultStateSet() (ShapeDrawable's setup): the shared fragment main()
-	// (Atlas.shaders.cpp) unconditionally premultiplies osgSlug_Fragment's straight-alpha return
-	// value (color.rgb *= color.a) before every draw call, PathDrawable included - GL_SRC_ALPHA
-	// here double-multiplied that already-premultiplied color by alpha again, darkening every
-	// partial-coverage AA pixel (alpha^2 instead of alpha). Invisible blending toward a plain
-	// background, but a visible dark seam wherever that AA ramp overlapped already-opaque content.
+	// (Atlas.shaders.cpp) unconditionally premultiplies osgSlug_FragmentHook's straight-alpha
+	// return value (color.rgb *= color.a) before every draw call, PathDrawable included -
+	// GL_SRC_ALPHA here double-multiplied that already-premultiplied color by alpha again,
+	// darkening every partial-coverage AA pixel (alpha^2 instead of alpha). Invisible blending
+	// toward a plain background, but a visible dark seam wherever that AA ramp overlapped
+	// already-opaque content.
 	ss->setAttributeAndModes(new osg::BlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA));
 	ss->setMode(GL_BLEND, osg::StateAttribute::ON);
 	ss->setMode(GL_CULL_FACE, osg::StateAttribute::OFF);

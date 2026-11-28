@@ -10,7 +10,7 @@ static const std::string VERT_SHADER = R"(
 
 #pragma osgSlug vertex
 
-osgSlug_VertexResult osgSlug_Vertex(osgSlug_VertexData data) {
+osgSlug_VertexHookResult osgSlug_VertexHook(osgSlug_VertexHookData data) {
 	if(data.effectId == 1) {
 		data.pos.x += sin(data.emCoord.y * 6.0 + data.time * 2.0) * 0.2;
 		data.pos.y += sin(data.emCoord.x * 4.0 + data.time * 1.5) * 0.1;

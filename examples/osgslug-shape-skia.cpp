@@ -142,7 +142,7 @@ static const std::string FRAG_SHADER = R"(
 
 #pragma osgSlug fragment
 
-vec4 osgSlug_Fragment(osgSlug_FragmentData data) {
+vec4 osgSlug_FragmentHook(osgSlug_FragmentHookData data) {
     if(data.effectId == 1) {
         float t = data.time * 0.4;
         vec2  p = data.emCoord * 8.0;

@@ -94,7 +94,7 @@ static void applyBlendMode(osg::State& state, slughorn::BlendMode mode) {
 
 // mask is never null in practice (callers pass either a real RenderGroup mask or the Atlas's
 // own null sentinel) - every draw call must leave something valid bound at
-// the "osgSlug::mask" slot now that osgSlug_FragmentMask() reads it unconditionally, not just
+// the "osgSlug::mask" slot now that osgSlug_MaskHook() reads it unconditionally, not just
 // when a mask-aware hook opts in. The guard only covers the (should-never-happen) case of a
 // drawable with no Atlas parent.
 static void applyMask(osg::State& state, const RenderMask* mask) {

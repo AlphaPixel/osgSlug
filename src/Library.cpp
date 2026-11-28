@@ -26,12 +26,12 @@ osgx::Library(arguments, options) {
 	slots.declare(osgx::Bindings::Type::TextureUnit, "osgSlug::effect", 4);
 	slots.declare(osgx::Bindings::Type::TextureUnit, "osgSlug::scanline", 0);
 
-	// "fragment_emcoord" is struct/interface content only (osgSlug_FragmentData, geom/fx blocks,
-	// etc.) - it MUST stay body-free, since SHADER_FRAG, both SHADER_MASK_FRAGMENT_HOOK* units,
-	// SHADER_NOOP_FRAGMENT_EXT_HOOK, and whichever FragmentHook is active all pull it in and get
-	// linked into the same Program; GLSL only allows ONE of several linked shader objects to
+	// "fragment_emcoord" is struct/interface content only (osgSlug_FragmentHookData, geom/fx
+	// blocks, etc.) - it MUST stay body-free, since SHADER_FRAG, both SHADER_MASK_FRAGMENT_HOOK*
+	// units, SHADER_NOOP_FRAGMENT_EXT_HOOK, and whichever FragmentHook is active all pull it in and
+	// get linked into the same Program; GLSL only allows ONE of several linked shader objects to
 	// provide a given function's body. "fragment" (interface + a real default
-	// osgSlug_FragmentEmCoord body) is therefore reserved for exactly one of those - the active
+	// osgSlug_FragmentEmCoordHook body) is therefore reserved for exactly one of those - the active
 	// FragmentHook - to ever pull in. Same story for vertex: "vertex" is interface-only (safe
 	// everywhere), "vertex_main" carries real osgSlug_VertexDefault/_Rotate/_Scale bodies and is
 	// pulled only by the two main vertex units (SHADER_VERT/SHADER_VERT_DECAL), never a hook. See

@@ -110,7 +110,7 @@ uniform float roughness;
 uniform float metallic;
 uniform vec3 iconFaceNormals[{MAX_ICON_LAYERS}];
 
-vec4 osgSlug_Fragment(osgSlug_FragmentData data) {{
+vec4 osgSlug_FragmentHook(osgSlug_FragmentHookData data) {{
 	int layerIdx = int(geom.layerIndex + 0.5) - 1;
 	vec3 localN = iconFaceNormals[clamp(layerIdx, 0, {MAX_ICON_LAYERS - 1})];
 	mat4 modelMatrix = osg_ViewMatrixInverse * osg_ModelViewMatrix;

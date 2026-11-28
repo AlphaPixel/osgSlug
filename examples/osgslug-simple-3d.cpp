@@ -40,7 +40,7 @@ int main(int argc, char** argv) {
 	// shape's own ink bounds span the full [0,1] canvas). Deliberately plain, high-contrast
 	// content: thin lines crossing SphereDrawable's longitude seam (u=0/u=1) show even a
 	// sub-pixel per-vertex tangent mismatch immediately, unlike a single flat-filled shape's
-	// edge - see project_subdivided_curved_axes_bug (memory). Used below by sphere/box/
+	// edge. Used below by sphere/box/
 	// half-cylinder via `key`, so a regression on any of those shows up too.
 	canvas.beginPath();
 

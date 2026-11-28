@@ -18,7 +18,7 @@ uniform float u_hourAngle;
 uniform float u_minuteAngle;
 uniform float u_secondAngle;
 
-osgSlug_VertexResult osgSlug_Vertex(osgSlug_VertexData data) {
+osgSlug_VertexHookResult osgSlug_VertexHook(osgSlug_VertexHookData data) {
 	// Negate angles: osgSlug_Vertex_Rotate is CCW, clocks run CW.
 	if(data.effectId == 1) return osgSlug_Vertex_Rotate(data, -u_secondAngle);
 	if(data.effectId == 2) return osgSlug_Vertex_Rotate(data, -u_minuteAngle);

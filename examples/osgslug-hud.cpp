@@ -11,7 +11,7 @@ const static std::string VERT_EFFECTS = R"(
 
 #pragma osgSlug vertex,vertex_lib
 
-osgSlug_VertexResult osgSlug_Vertex(osgSlug_VertexData data) {
+osgSlug_VertexHookResult osgSlug_VertexHook(osgSlug_VertexHookData data) {
 	if(data.effectId == 1) return osgSlug_Vertex_Rotate(data, data.effectParam * data.time);
 	if(data.effectId == 2) return osgSlug_Vertex_Scale(data, 1.0 + 0.18 * sin(data.effectParam * data.time));
 

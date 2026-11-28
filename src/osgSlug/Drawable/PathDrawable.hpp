@@ -83,7 +83,7 @@ public:
 	// e.g. a translation to scroll the pattern along the path. No recompile needed.
 	void setPatternTransform(const slughorn::Matrix& transform);
 
-	// The osgSlug_VertexData.effectId / .effectParam a linked vertex hook reads - the same two
+	// The osgSlug_VertexHookData.effectId / .effectParam a linked vertex hook reads - the same two
 	// fields ShapeDrawable feeds per-layer via setLayerEffectId()/setLayerEffectParam(), so a hook
 	// written against one drawable reads them identically here. PathDrawable has no per-layer
 	// SSBO, so these are one value shared by every instance; per-instance variety comes from

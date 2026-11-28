@@ -32,12 +32,12 @@ static float packMaterial(float roughness, float metallic) {
 	return float(int(roughness * 255.0f)) + float(int(metallic * 255.0f)) * 256.0f;
 }
 
-// MSDF range for the dome: em-space half-bandwidth the tile encodes around the edge. Not used
-// for a physically-real distance anywhere (osgSlug_Fragment doesn't get the range, only
-// sd) - the bevel width in the hook is defined directly in sd space instead. Set to
-// just under the badge's own radius (0.5, see canvas.circle() below) so sd sweeps its
-// whole edge(0.5)->interior(1.0) range across the ENTIRE shape - reaching 1.0 only right at
-// the center - rather than saturating a few pixels in from the edge.
+// MSDF range for the dome: em-space half-bandwidth the tile encodes around the edge. Not used for a
+// physically-real distance anywhere (osgSlug_FragmentHook doesn't get the range, only sdfDistance)
+// - the bevel width in the hook is defined directly in sdfDistance space instead. Set to just under
+// the badge's own radius (0.5, see canvas.circle() below) so sdfDistance sweeps its whole
+// edge(0.5)->interior(1.0) range across the ENTIRE shape - reaching 1.0 only right at the center -
+// rather than saturating a few pixels in from the edge.
 static constexpr float MSDF_RANGE = 0.45f;
 
 static std::string makeChromeFrag() {
@@ -59,7 +59,7 @@ uniform vec3 badgeNormalWorld;
 // the same uniform-block-backed osgx::LightSet that OrbitLightRig writes position/intensity into
 // every frame, so this loop stays in sync with it instead of hand-copying a shadow uniform API.
 
-vec4 osgSlug_Fragment(osgSlug_FragmentData data) {
+vec4 osgSlug_FragmentHook(osgSlug_FragmentHookData data) {
 	// Only the badge's own layer (effectId=1, set in main()) gets the chrome treatment --
 	// any other layer on this shape (a plain border, etc.) renders flat, same as the noop
 	// hook, instead of being unintentionally treated as a zero-roughness mirror too.
@@ -73,22 +73,22 @@ vec4 osgSlug_Fragment(osgSlug_FragmentData data) {
 	vec3 camUp = normalize(osg_ViewMatrixInverse[1].xyz);
 
 	// Dome normal from the MSDF distance field: flat (Nz) only at the very deepest interior
-	// point, curving continuously all the way out to the edge as sd approaches 0.5
-	// (sd < 0.0 = no MSDF tile - stays flat). BEVEL_WIDTH = 0.5 spans sd's entire
+	// point, curving continuously all the way out to the edge as sdfDistance approaches 0.5
+	// (sdfDistance < 0.0 = no MSDF tile - stays flat). BEVEL_WIDTH = 0.5 spans sdfDistance's entire
 	// edge(0.5)->interior(1.0) range, so this reads as a curved dome across the WHOLE shape,
 	// not just a rim - MSDF_RANGE (see main()) is set to roughly the badge's own radius so
-	// sd actually reaches 1.0 only near dead center instead of saturating a few pixels in.
+	// sdfDistance actually reaches 1.0 only near dead center instead of saturating a few pixels in.
 	//
 	// The tilt direction maps the em-space gradient through camRight/camUp - a deliberate
 	// simplification that assumes a mostly camera-facing, un-tilted badge (em x/y == world
 	// x/y == camRight/camUp here).
-	const float BEVEL_WIDTH = 0.5; // sd units: 0.5 = edge .. 1.0 = deep interior
+	const float BEVEL_WIDTH = 0.5; // sdfDistance units: 0.5 = edge .. 1.0 = deep interior
 	// Controls how far N tilts at the rim - directly controls how close NdotV gets to 0
 	// there, which drives how bright/edgy the rim's reflections get.
 	const float BEVEL_STRENGTH = 0.7;
 
 	vec3 N = osgSlug_SDF_BevelNormal(
-		data.emCoord, data.sd, Nz, camRight, camUp, BEVEL_WIDTH, BEVEL_STRENGTH
+		data.emCoord, data.sdfDistance, Nz, camRight, camUp, BEVEL_WIDTH, BEVEL_STRENGTH
 	);
 
 	// V: the camera's constant world-space back axis (osg_ViewMatrixInverse[2], same
@@ -209,7 +209,7 @@ int main(int argc, char** argv) {
 	auto badge = canvas.finalize();
 
 	badge.layers[0].effectParam = packMaterial(roughness, metallic);
-	// Marks this layer for the chrome treatment in makeChromeFrag()'s osgSlug_Fragment --
+	// Marks this layer for the chrome treatment in makeChromeFrag()'s osgSlug_FragmentHook --
 	// any OTHER layer added to this shape (e.g. a plain white border) falls through to flat
 	// rendering instead of unintentionally being treated as a zero-roughness mirror too.
 	badge.layers[0].effectId = 1;

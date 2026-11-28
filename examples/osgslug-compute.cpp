@@ -4,11 +4,7 @@
 
 #include "slughorn/canvas.hpp"
 
-OSGSLUG_DISABLE_WARNINGS
-
-#include <osg/DispatchCompute>
-
-OSGSLUG_ENABLE_WARNINGS
+#include "osgx/ComputePass.hpp"
 
 // CC0: Clearly a bug - A "Happy Accident" Shader
 // Original (golfed ShaderToy): https://twigl.app?ol=true&ss=-OUOudmBPJ57CIb7rAxS
@@ -48,7 +44,7 @@ vec4 clearlyABug(vec2 C, vec2 r, float t) {
 	return tanh(o / 2e4);
 }
 
-vec4 osgSlug_Fragment(osgSlug_FragmentData data) {
+vec4 osgSlug_FragmentHook(osgSlug_FragmentHookData data) {
 	if(data.effectId == 10) {
 		vec4 color = clearlyABug(data.uv * iResolution, iResolution, osg_SimulationTime);
 		// vec4 color = clearlyABug(gl_FragCoord.xy, iResolution, osg_SimulationTime);
@@ -101,17 +97,6 @@ void main() {
 }
 )";
 
-// Memory barrier before the slug draw so compute writes are visible to the vertex shader.
-struct LayerBarrierCallback: public osg::Drawable::DrawCallback {
-	void drawImplementation(osg::RenderInfo& ri, const osg::Drawable* d) const override {
-		auto* ext = osg::GLExtensions::Get(ri.getState()->getContextID(), true);
-
-		ext->glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
-
-		d->drawImplementation(ri);
-	}
-};
-
 int main(int argc, char** argv) {
 	osg::ArgumentParser args(&argc, argv);
 	auto lib = osgSlug::initialize(args);
@@ -158,21 +143,27 @@ int main(int argc, char** argv) {
 	sd->getOrCreateStateSet()->addUniform(new osg::Uniform("iResolution", osg::Vec2f(800.0f, 600.0f)));
 
 	// Grab the layer SSBO handle; the compute shader writes into this buffer!
-	// Layer 0 anchors the binding; totalSize covers the full contiguous buffer.
+	// Layer 0 anchors the binding; totalSize covers the full contiguous buffer (7 vec4s per
+	// osgSlug_LayerData).
 	auto* layerBuf = sd->getLayerBuffer(0);
 	const auto layerTotalSize = static_cast<GLsizeiptr>(
-		sd->getLayers().size() * 4 * sizeof(osg::Vec4)
+		sd->getLayers().size() * 7 * sizeof(osg::Vec4)
 	);
-	auto computeProgram = osgx::make_ref<osg::Program>();
 
-	computeProgram->addShader(new osg::Shader(osg::Shader::COMPUTE, osgx::resolveShaderLibs(COMPUTE_SHADER)));
+	// The barrier after the dispatch makes the compute writes visible to the slug draw's vertex
+	// shader, which reads the layer SSBO.
+	auto dispatch = osgx::make_ref<osgx::ComputePass>(
+		"osgslug_compute",
+		osgx::ComputePass::createProgram("osgslug_compute", osgx::resolveShaderLibs(COMPUTE_SHADER)),
+		GL_SHADER_STORAGE_BARRIER_BIT
+	);
 
 	// One workgroup of one thread - animates the pentagon (layer 1).
-	auto dispatch = osgx::make_ref<osg::DispatchCompute>(1, 1, 1);
-	auto* dss = dispatch->getOrCreateStateSet();
+	dispatch->setComputeGroups(1, 1, 1);
 
-	dss->setAttributeAndModes(computeProgram, osg::StateAttribute::ON);
-	dss->setAttributeAndModes(
+	// Render bin 0 < 1 ensures dispatch precedes the geometry draw.
+	dispatch->setRenderBin(0);
+	dispatch->getOrCreateStateSet()->setAttributeAndModes(
 		new osg::ShaderStorageBufferBinding(
 			lib.bindings().get("osgSlug::layers"),
 			layerBuf,
@@ -181,12 +172,6 @@ int main(int argc, char** argv) {
 		),
 		osg::StateAttribute::ON
 	);
-
-	// Render bin 0 < 1 ensures dispatch precedes the geometry draw.
-	dss->setRenderBinDetails(0, "RenderBin");
-
-	// Barrier: compute writes must be visible before the vertex shader reads the layer SSBO.
-	sd->setDrawCallback(new LayerBarrierCallback());
 
 	auto scene = osgx::make_ref<osg::Group>();
 

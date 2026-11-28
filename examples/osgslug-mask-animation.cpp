@@ -64,7 +64,7 @@ static const std::array<std::string, 4> DEFAULT_EMOJIS = {
 	"red_heart", "star", "octopus", "honeybee"
 };
 
-// Masking is fully automatic (osgSlug_FragmentMask, an always-linked early hook, evaluates and
+// Masking is fully automatic (osgSlug_MaskHook, an always-linked early hook, evaluates and
 // discards BEFORE slug_Render runs) - no custom FragmentHook needed here at all anymore.
 // Nothing about this demo is animation-specific on the GLSL side; all the animation work
 // happens on the CPU side, see MaskAnimCallback below.
@@ -92,7 +92,7 @@ static void heartPath(slughorn::canvas::Canvas& canvas, float cx, float cy, floa
 // layer (rigidly, as one unit - COLR layers must move together) so the glyph's own natural
 // center lands exactly on (cx, cy).
 //
-// Deliberately does NOT touch layer.scale. osgSlug_FragmentMask (Atlas.shaders.cpp) computes
+// Deliberately does NOT touch layer.scale. osgSlug_MaskHook (Atlas.shaders.cpp) computes
 // canvasCoord = data.emCoord + layer.transform.xy using the shape's RAW, unscaled em-space
 // coordinate - layer.scale only ever reaches Shape::computeQuad() (the on-screen vertex quad),
 // it never reaches emCoord/canvasCoord. A nonzero layer.scale therefore resizes the content on

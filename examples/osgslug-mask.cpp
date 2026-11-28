@@ -15,7 +15,7 @@
 // nothing in this file uploads osgSlug_mask.* by hand anymore.
 //
 // Masking is now fully automatic and needs NO custom FragmentHook at all (contrast with the
-// old HOOK_MASK_BODY this file used to define) - osgSlug_FragmentMask(), an always-linked
+// old HOOK_MASK_BODY this file used to define) - osgSlug_MaskHook(), an always-linked
 // early hook, evaluates and discards BEFORE slug_Render runs, so a mask that only reveals a
 // fraction of a shape skips Slug's curve-band loop entirely for the rest.
 //
@@ -41,10 +41,10 @@ static constexpr float MSDF_RANGE = 0.025f;
 // GLSL - --debug-tile only: shows the raw baked tile texel (the median-of-three inputs for an MSDF, before
 // reconstruction) in place of the normal fill color, for fragments the mask (and Slug's own
 // coverage) already let through. osgSlug_Mask_DebugTile is the opt-in helper the automatic
-// osgSlug_FragmentMask pipeline itself never calls (its early hook only returns a coverage
+// osgSlug_MaskHook pipeline itself never calls (its early hook only returns a coverage
 // float - no room for a raw-tile preview); see that helper's comment in SHADER_LIB_MASK for
 // why. Unlike the OLD debug flag (which showed the tile across the whole shape, mask or no
-// mask, since masking used to gate osgSlug_Fragment's output rather than discard beforehand),
+// mask, since masking used to gate osgSlug_FragmentHook's output rather than discard beforehand),
 // this now only shows tile pixels the mask has already revealed - arguably the more useful
 // view, since it overlays the tile exactly where it's actually affecting the render.
 // ================================================================================================
@@ -54,14 +54,14 @@ static constexpr float MSDF_RANGE = 0.025f;
 // and GLSL rejects the same function being defined twice across shader objects linked into one
 // Program. Pulling in mask_lib a second time here to reach these two helpers is exactly the
 // trap that broke this file's first draft - forward-declare-and-call instead, the same way
-// SHADER_FRAG itself reaches osgSlug_Fragment/osgSlug_FragmentExt/osgSlug_FragmentMask.
+// SHADER_FRAG itself reaches osgSlug_FragmentHook/osgSlug_FragmentExtHook/osgSlug_MaskHook.
 //
-// This hook occupies the FragmentHook slot, which REPLACES the entire default shader object --
-// but unlike osgSlug_Fragment, it does NOT need to define osgSlug_FragmentEmCoord itself: `fragment`
-// (as opposed to `fragment_emcoord`) already merges in the identity-passthrough default this
-// hook would otherwise have to hand-write, which used to be the one function every FragmentHook
-// forgot (main() calls it unconditionally, before osgSlug_Fragment even runs, so a hook missing
-// it failed at link time with no clue why from reading the hook's own source).
+// This hook occupies the FragmentHook slot, which REPLACES the entire default shader object -- but
+// unlike osgSlug_FragmentHook, it does NOT need to define osgSlug_FragmentEmCoordHook itself:
+// `fragment` (as opposed to `fragment_emcoord`) already merges in the identity-passthrough default
+// this hook would otherwise have to hand-write, which used to be the one function every
+// FragmentHook forgot (main() calls it unconditionally, before osgSlug_FragmentHook even runs, so a
+// hook missing it failed at link time with no clue why from reading the hook's own source).
 static const std::string HOOK_DEBUG_TILE = R"(
 #version 430 core
 #pragma osgSlug fragment
@@ -69,7 +69,7 @@ static const std::string HOOK_DEBUG_TILE = R"(
 vec2 osgSlug_Mask_LayerOrigin();
 vec3 osgSlug_Mask_DebugTile(vec2 canvasCoord);
 
-vec4 osgSlug_Fragment(osgSlug_FragmentData data) {
+vec4 osgSlug_FragmentHook(osgSlug_FragmentHookData data) {
 	vec3 msd = osgSlug_Mask_DebugTile(data.emCoord + osgSlug_Mask_LayerOrigin());
 
 	if(msd.r < -0.5) return vec4(data.layerColor.rgb, data.fill * data.layerColor.a);

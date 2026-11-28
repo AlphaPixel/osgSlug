@@ -43,7 +43,7 @@ public:
 	// osgSlug_Mask_CoverageFor and friends) treats as "fully unmasked". Bind this
 	// (Atlas::getNullMask() owns one) wherever a RenderGroup has no real mask, instead of leaving
 	// the "osgSlug::mask" slot unbound: reading an unbound uniform block is undefined behavior,
-	// and once osgSlug_FragmentMask() is called unconditionally by every fragment shader (not
+	// and once osgSlug_MaskHook() is called unconditionally by every fragment shader (not
 	// just mask-aware hooks), every draw call needs something valid bound here.
 	static osg::ref_ptr<RenderMask> createNull();
 

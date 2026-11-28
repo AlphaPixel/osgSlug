@@ -58,7 +58,7 @@ uniform vec3 textNormalWorld;
 // the same uniform-block-backed osgx::LightSet that OrbitLightRig writes position/intensity into
 // every frame, so this loop stays in sync with it instead of hand-copying a shadow uniform API.
 
-vec4 osgSlug_Fragment(osgSlug_FragmentData data) {
+vec4 osgSlug_FragmentHook(osgSlug_FragmentHookData data) {
 	// Only glyph layers (effectId=1, set in main()) get the chrome treatment.
 	if(data.effectId != 1) return vec4(data.layerColor.rgb, data.fill * data.layerColor.a);
 
@@ -69,14 +69,14 @@ vec4 osgSlug_Fragment(osgSlug_FragmentData data) {
 	vec3 camRight = normalize(osg_ViewMatrixInverse[0].xyz);
 	vec3 camUp = normalize(osg_ViewMatrixInverse[1].xyz);
 
-	const float BEVEL_WIDTH = 0.5; // sd units: 0.5 = edge .. 1.0 = deep interior
+	const float BEVEL_WIDTH = 0.5; // sdfDistance units: 0.5 = edge .. 1.0 = deep interior
 	const float BEVEL_STRENGTH = 0.7;
 
 	// osgSlug_SDF_BevelNormal (Atlas.shaders.cpp) - same helper the badge example uses, now
 	// shared instead of duplicated. Uses the em-space MSDF gradient (osgSlug_SDF_Gradient),
-	// never dFdx/dFdy(sd) - see BUG.md.
+	// never dFdx/dFdy(sdfDistance) - see BUG.md.
 	vec3 N = osgSlug_SDF_BevelNormal(
-		data.emCoord, data.sd, Nz, camRight, camUp, BEVEL_WIDTH, BEVEL_STRENGTH
+		data.emCoord, data.sdfDistance, Nz, camRight, camUp, BEVEL_WIDTH, BEVEL_STRENGTH
 	);
 
 	vec3 V = normalize(osg_ViewMatrixInverse[2].xyz);

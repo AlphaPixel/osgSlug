@@ -37,11 +37,11 @@ MSDF_RANGE = 0.2
 # ------------------------------------------------------------------------------------------------
 # "glow" - osgSlug_Effect_GlowSDF() (Atlas.shaders.cpp) already implements the exterior-glow
 # math (seam-hiding ramp + outer fade, both keyed off the baked signed distance); this hook just
-# wires it into the FragmentExt slot, which is what lets it paint OUTSIDE the glyph's Slug
+# wires it into the FragmentExtHook slot, which is what lets it paint OUTSIDE the glyph's Slug
 # coverage - contrast with a plain FragmentHook, which only ever sees fragments Slug already
 # considers covered.
 #
-# `fragment_emcoord` (not `fragment`): FragmentExtHook never defines osgSlug_FragmentEmCoord
+# `fragment_emcoord` (not `fragment`): FragmentExtHook never defines osgSlug_FragmentEmCoordHook
 # itself, see Atlas.hpp's SHADER_FRAGMENT_EMCOORD comment. `fragment_lib` opts into the
 # osgSlug_Effect_* prototypes.
 #
@@ -54,11 +54,11 @@ GLOW_HOOK = """
 
 #pragma osgSlug fragment_emcoord,fragment_lib
 
-vec4 osgSlug_FragmentExt(osgSlug_FragmentExtData data, out int blendMode) {
+vec4 osgSlug_FragmentExtHook(osgSlug_FragmentExtHookData data, out int blendMode) {
 	vec4 shadowColor = vec4(1.0, 1.0, 0.4, data.layerColor.a);
 
 	return osgSlug_Effect_GlowSDF(
-		data.sd, data.sdfRange, shadowColor, data.effectParam, blendMode
+		data.sdfDistance, data.sdfRange, shadowColor, data.effectParam, blendMode
 	);
 }
 """

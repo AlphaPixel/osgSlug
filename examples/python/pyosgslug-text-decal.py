@@ -56,8 +56,8 @@ import osgx
 FONT_PATH = "font/UbuntuMono-R.ttf"
 
 # Em-space SDF spread for the text's baked tiles - effectId 4's chip erosion (DECAL_FRAGMENT_HOOK
-# below) is tile-gated (concentrates at the glyph boundary, per data.sd), so this needs to be
-# enabled again (it was dropped when the BlendMode pivot removed the earlier MSDF-bevel normal).
+# below) is tile-gated (concentrates at the glyph boundary, per data.sdfDistance), so this needs to
+# be enabled again (it was dropped when the BlendMode pivot removed the earlier MSDF-bevel normal).
 MSDF_RANGE = 0.15
 
 # The wall quad's own world footprint (a plain textured rectangle, its own UV span 0..1 handled
@@ -224,20 +224,20 @@ vec2 voronoiChip(vec2 p) {
 	return vec2(sqrt(minDist), cellRand);
 }
 
-vec4 osgSlug_Fragment(osgSlug_FragmentData data) {
+vec4 osgSlug_FragmentHook(osgSlug_FragmentHookData data) {
 	// Falls back to a flat fill with no baked tile (canvas.set_sdf() in build_decal_atlas()
 	// below), AND at effectParam <= 0 - the ported algorithm's "uneven paint survival" term
 	// (broad/mid/fine fbm noise further down) has a threshold baseline that is NOT scaled by
 	// effectParam, only nudged by a small +0.08, so without this explicit bailout --erosion 0
 	// would still show real patchiness instead of pristine paint (worn.cpp's original never
 	// wired 0 to mean "off" for this effectId - it treated 0 as "minimum wear", not "no wear").
-	if(data.sd < 0.0 || data.effectParam <= 0.0) {
+	if(data.sdfDistance < 0.0 || data.effectParam <= 0.0) {
 		return vec4(data.layerColor.rgb, data.fill * data.layerColor.a);
 	}
 
 	// distFromEdge grows from 0 at the boundary inward, so chips concentrate at the edge and
 	// vanish toward the center - like paint eroding from the outside in.
-	float distFromEdge = max(0.0, data.sd - 0.5);
+	float distFromEdge = max(0.0, data.sdfDistance - 0.5);
 
 	// Procedural wear map, global across the whole word (not per-glyph): low-frequency smooth
 	// noise for organic base variation (some letters naturally more protected than others) plus
@@ -588,7 +588,7 @@ if __name__ == "__main__":
 	gui.addSection(
 		"Text Decal",
 		make_panel_fn(args, decal, base_colors),
-		osgx.imgui.SectionOptions(default_open=True)
+		osgx.imgui.SectionOptions(defaultOpen=True)
 	)
 
 	while not viewer.done:

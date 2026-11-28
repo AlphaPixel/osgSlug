@@ -21,7 +21,7 @@ const static std::string VERT_EFFECTS = R"(
 
 #pragma osgSlug vertex,vertex_lib
 
-osgSlug_VertexResult osgSlug_Vertex(osgSlug_VertexData data) {
+osgSlug_VertexHookResult osgSlug_VertexHook(osgSlug_VertexHookData data) {
 	// See the comment below (setLayerEffectParam) for HOW `effectParam` could be used...
 	// if(data.effectId == 1) return osgSlug_Vertex_Rotate(data, data.effectParam * data.time);
 	if(data.effectId == 1) return osgSlug_Vertex_Rotate(data, data.time);

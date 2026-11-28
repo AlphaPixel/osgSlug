@@ -172,7 +172,7 @@ VERT_EFFECTS = """
 #version 430 core
 #pragma osgSlug vertex
 
-vec3 osgSlug_Vertex(
+vec3 osgSlug_VertexHook(
     vec3 pos, vec2 emCoord, vec2 uv,
     int effectId, vec2 origin, float effectParam, float time
 ) {

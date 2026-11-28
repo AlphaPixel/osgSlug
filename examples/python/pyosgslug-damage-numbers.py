@@ -41,8 +41,8 @@ DAMAGE_VERTEX_HOOK = """
 
 uniform float u_damageStartTime;
 
-osgSlug_VertexResult osgSlug_Vertex(osgSlug_VertexData data) {
-	osgSlug_VertexResult r = osgSlug_VertexDefault(data);
+osgSlug_VertexHookResult osgSlug_VertexHook(osgSlug_VertexHookData data) {
+	osgSlug_VertexHookResult r = osgSlug_VertexDefault(data);
 	float age = max(data.time - u_damageStartTime, 0.0);
 	float progress = clamp(age / 0.85, 0.0, 1.0);
 
@@ -66,7 +66,7 @@ DAMAGE_FRAGMENT_HOOK = """
 
 uniform float u_damageStartTime;
 
-vec4 osgSlug_Fragment(osgSlug_FragmentData data) {
+vec4 osgSlug_FragmentHook(osgSlug_FragmentHookData data) {
 	float fade = osgSlug_Fragment_FadeOut(
 		data.time,
 		u_damageStartTime + 0.15,

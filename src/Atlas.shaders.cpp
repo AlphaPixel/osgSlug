@@ -66,14 +66,14 @@ layout(std430, binding = @osgSlug::layers@) buffer LayerBuffer {
 )";
 
 const std::string Atlas::SHADER_VERTEX = R"(
-// All per-vertex data the osgSlug_Vertex hook receives.
+// All per-vertex data the osgSlug_VertexHook receives.
 // Use data.pos, data.emCoord, data.origin, data.effectParam, etc.
 //
 // pos/emCoord are the TRUE authored values - never padded. The AA margin (a ~pixel,
 // pixel-denominated) and layer.bleed are pushed outward by main() AFTER the hook runs, at the
 // last moment before rasterization, using the em<->world frame the hook returns - so the
 // coordinates a hook computes (and the coordinates the user authored) are always exact.
-struct osgSlug_VertexData {
+struct osgSlug_VertexHookData {
 	vec3 pos; // model-space position (xyz of a_position) - TRUE corner, no padding
 	vec2 emCoord; // em-space coordinate - TRUE bounds, no padding
 	vec2 uv; // normalized [0,1] UV
@@ -86,13 +86,13 @@ struct osgSlug_VertexData {
 	vec4 axisY; // xyz = model-space direction of +1 em along the quad's Y axis, w = worldPerEm
 };
 
-// What the osgSlug_Vertex hook returns. A rigid hook fills this via osgSlug_VertexDefault()
+// What the osgSlug_VertexHook returns. A rigid hook fills this via osgSlug_VertexDefault()
 // and edits pos alone. A hook that changes the local em<->world relationship (non-uniform
 // stretch, rotation, scale) must also keep emCoord and the axes truthful: emCoord is what the
 // fragment stage samples the curve/band field with, and the axes are what main() uses to push
 // the AA margin/bleed outward at a matched rate. Keeping these honest is exactly what makes
 // data.fill trustworthy under any deformation - anchored shapes can never drift.
-struct osgSlug_VertexResult {
+struct osgSlug_VertexHookResult {
 	vec3 pos; // TRUE model-space corner position (post-hook)
 	vec2 emCoord; // TRUE em coordinate for that corner (post-hook)
 	vec4 axisX; // xyz = +1 em X direction (unit), w = worldPerEm rate (post-hook)
@@ -103,7 +103,7 @@ struct osgSlug_VertexResult {
 // per Program, see SHADER_VERTEX_MAIN) - virtually every vertex hook starts from this, so its
 // prototype ships in the base `vertex` pragma rather than behind the optional `vertex_lib` extra
 // math helpers below.
-osgSlug_VertexResult osgSlug_VertexDefault(osgSlug_VertexData data);
+osgSlug_VertexHookResult osgSlug_VertexDefault(osgSlug_VertexHookData data);
 
 // Vertex-to-fragment interface contracts. Declared here so hook vertex shaders share the same
 // block definition as the main vertex shader without manual duplication.
@@ -130,13 +130,13 @@ out osgSlug_FxBlock {
 // Opt-in extra math helpers - most hooks never rotate/scale, so these prototypes stay out of
 // the base `vertex` pragma. Bodies live in SHADER_VERTEX_MAIN, same as osgSlug_VertexDefault.
 const std::string Atlas::SHADER_LIB_VERTEX = R"(
-osgSlug_VertexResult osgSlug_Vertex_Rotate(osgSlug_VertexData data, float angle);
-osgSlug_VertexResult osgSlug_Vertex_Scale(osgSlug_VertexData data, float scale);
+osgSlug_VertexHookResult osgSlug_Vertex_Rotate(osgSlug_VertexHookData data, float angle);
+osgSlug_VertexHookResult osgSlug_Vertex_Scale(osgSlug_VertexHookData data, float scale);
 )";
 
 const std::string Atlas::SHADER_VERTEX_MAIN = R"(
-osgSlug_VertexResult osgSlug_VertexDefault(osgSlug_VertexData data) {
-	osgSlug_VertexResult r;
+osgSlug_VertexHookResult osgSlug_VertexDefault(osgSlug_VertexHookData data) {
+	osgSlug_VertexHookResult r;
 	r.pos = data.pos;
 	r.emCoord = data.emCoord;
 	r.axisX = data.axisX;
@@ -149,20 +149,20 @@ osgSlug_VertexResult osgSlug_VertexDefault(osgSlug_VertexData data) {
 // glyphs). It is therefore wrong for PathDrawable's Stamp mode, whose em->world rate is
 // u_halfWidth * 2; a Stamp hook that wants to rotate about the instance center should read
 // points[gl_InstanceID].xy directly rather than call this helper.
-osgSlug_VertexResult osgSlug_Vertex_Rotate(osgSlug_VertexData data, float angle) {
+osgSlug_VertexHookResult osgSlug_Vertex_Rotate(osgSlug_VertexHookData data, float angle) {
 	float c = cos(angle), s = sin(angle);
 	mat2 R = mat2(c, s, -s, c);
 	vec2 pivot = data.pos.xy - data.emCoord.xy + data.origin;
-	osgSlug_VertexResult r = osgSlug_VertexDefault(data);
+	osgSlug_VertexHookResult r = osgSlug_VertexDefault(data);
 	r.pos.xy = R * (data.pos.xy - pivot) + pivot;
 	r.axisX.xy = R * r.axisX.xy; // rotate the margin-push frame along with the quad
 	r.axisY.xy = R * r.axisY.xy;
 	return r;
 }
 
-osgSlug_VertexResult osgSlug_Vertex_Scale(osgSlug_VertexData data, float scale) {
+osgSlug_VertexHookResult osgSlug_Vertex_Scale(osgSlug_VertexHookData data, float scale) {
 	vec2 pivot = data.pos.xy - data.emCoord.xy + data.origin;
-	osgSlug_VertexResult r = osgSlug_VertexDefault(data);
+	osgSlug_VertexHookResult r = osgSlug_VertexDefault(data);
 	r.pos.xy = (data.pos.xy - pivot) * scale + pivot;
 	r.axisX.w *= scale; // uniform scale changes the em<->world rate, not the directions
 	r.axisY.w *= scale;
@@ -196,12 +196,12 @@ in osgSlug_FxBlock {
 // Defined once here so every shader unit that includes this lib sees the same
 // definition - no manual sync across compilation units.
 
-// All per-fragment data the osgSlug_FragmentMask early hook receives. Called before
+// All per-fragment data the osgSlug_MaskHook early hook receives. Called before
 // slug_Render - only geom.emCoord and its screen-space derivative exist yet; no fill, no
-// sd, no layerColor. This is deliberate: osgSlug_FragmentMask's whole point is to let
+// sdfDistance, no layerColor. This is deliberate: osgSlug_MaskHook's whole point is to let
 // main() discard before paying for slug_Render's curve-band loop on fragments the mask has
 // already excluded, so it cannot depend on anything slug_Render produces.
-struct osgSlug_FragmentMaskData {
+struct osgSlug_MaskHookData {
 	vec2 emCoord; // em-space coordinate (geom.emCoord, raw/untiled)
 	vec2 uv; // normalized [0,1] UV (geom.uv) - the decal mask hook reads this instead, since a
 	// decal quad has no meaningful "canvas em-space"/layer origin of its own to evaluate against.
@@ -209,27 +209,27 @@ struct osgSlug_FragmentMaskData {
 	float time; // osg_SimulationTime
 };
 
-// All per-fragment data the osgSlug_Fragment hook receives.
-struct osgSlug_FragmentData {
+// All per-fragment data the osgSlug_FragmentHook receives.
+struct osgSlug_FragmentHookData {
 	float fill; // Slug analytic coverage [0,1]
 	vec2 emCoord; // em-space coordinate
 	vec2 uv; // normalized [0,1] UV
 	vec4 layerColor; // effective layer color (after gradient resolve)
 	int effectId; // per-layer effect selector
 	float time; // osg_SimulationTime
-	float sd; // baked SDF/MSDF signed distance: 0.5=edge, >0.5=interior; -1.0=no tile
+	float sdfDistance; // baked SDF/MSDF signed distance: 0.5=edge, >0.5=interior; -1.0=no tile
 	float effectParam; // per-layer float (set via setLayerEffectParam)
 	// fwidth(geom.emCoord), computed once in main() and shared with every hook. Prefer this over
 	// calling fwidth() yourself: a flavor may override it (PathDrawable's Sluggit mode replaces
-	// it with an analytic value via osgSlug_FragmentEmCoord), and a hook's own fwidth() call
+	// it with an analytic value via osgSlug_FragmentEmCoordHook), and a hook's own fwidth() call
 	// would silently bypass that override.
 	vec2 emsPerPixel;
 };
 
-// All per-fragment data the osgSlug_FragmentExt pre-discard hook receives.
-struct osgSlug_FragmentExtData {
+// All per-fragment data the osgSlug_FragmentExtHook pre-discard hook receives.
+struct osgSlug_FragmentExtHookData {
 	float fill; // Slug analytic coverage [0,1]
-	float sd; // baked SDF/MSDF signed distance: 0.5=edge, >0.5=interior; -1.0=no tile
+	float sdfDistance; // baked SDF/MSDF signed distance: 0.5=edge, >0.5=interior; -1.0=no tile
 	float sdfRange; // tile range (em-space half-bandwidth of the distance field); 0.0 = no tile
 	vec2 emCoord; // em-space coordinate
 	vec2 uv; // normalized [0,1] UV
@@ -281,11 +281,34 @@ struct osgSlug_MaskData {
 	bool debug;
 };
 
-// osgSlug_FragmentMask() below reads this block unconditionally, not just when a mask-aware hook
+// osgSlug_MaskHook() below reads this block unconditionally, not just when a mask-aware hook
 // opts in, so every Program linking SHADER_FRAG needs a RenderMask bound at this slot (the
 // Atlas's null mask by default).
 layout(std140, binding = @osgSlug::mask@) uniform osgSlug_MaskBlock {
 	osgSlug_MaskData osgSlug_mask;
+};
+
+// ------------------------------------------------------------------------------------------------
+// slug_Shape / slug_Fragment
+//
+// The inputs every slug_Render*() call shares, split by lifetime: slug_Shape is where a shape
+// lives in the atlas (constant across a layer's quad), slug_Fragment is one sample of it (varies
+// per fragment, and per sub-sample in slug_RenderText()). They live in this body-free section, not
+// in coverage_lib with the functions, so a hook that forward-declares a slug_Render*() function can
+// name them. Mirrors slughorn::render's Sampler::shape and Sampler::_Fragment (render.hpp).
+// ------------------------------------------------------------------------------------------------
+struct slug_Shape {
+	vec4 bandTransform; // em -> band coordinate: xy = scale, zw = offset
+	ivec2 glyphLoc; // band-texture texel of the shape's header
+	ivec2 bandMax; // highest band index per axis
+};
+
+// emJacobian: the em-space change for a one pixel step along screen x (column 0) and screen y
+// (column 1), i.e. mat2(dFdx(em), dFdy(em)); a caller with only per-axis rates passes
+// slug_EmJacobian(emsPerPixel).
+struct slug_Fragment {
+	vec2 renderCoord; // em-space sample point
+	mat2 emJacobian;
 };
 )";
 
@@ -298,7 +321,13 @@ vec4 osgSlug_Effect_PixelGrid(float fill, vec2 emCoord, vec4 layerColor);
 vec4 osgSlug_Effect_TextureFill(float fill, vec2 uv, vec4 layerColor);
 vec4 osgSlug_Effect_Wave(float fill, vec2 uv, vec4 layerColor, float time);
 vec4 osgSlug_Effect_Glow(float fill, vec2 uv, vec4 layerColor, float time, float circleR);
-vec4 osgSlug_Effect_GlowSDF(float sd, float sdfRange, vec4 layerColor, float effectParam, out int blendMode);
+vec4 osgSlug_Effect_GlowSDF(
+	float sdfDistance,
+	float sdfRange,
+	vec4 layerColor,
+	float effectParam,
+	out int blendMode
+);
 
 // A scalar alpha envelope: 1 before fadeBegin, smoothly falls to 0 by fadeEnd, then remains 0.
 // fadeEnd must be greater than fadeBegin.
@@ -312,27 +341,27 @@ float osgSlug_Fragment_FadeOut(float time, float fadeBegin, float fadeEnd);
 // same scalar either way.
 //
 // osgSlug_SDF_Sample: signed distance at an ARBITRARY em-space coordinate - same tile mapping as
-// the sd the hooks already receive (0.5=edge, >0.5=interior); returns -1.0 if this shape has no
-// baked tile.
+// the sdfDistance the hooks already receive (0.5=edge, >0.5=interior); returns -1.0 if this shape
+// has no baked tile.
 //
-// osgSlug_SDF_Gradient: em-space gradient of the field (d(sd)/d(em), points toward the interior),
-// by central differences one tile texel wide; vec2(0.0) if no tile. Use THIS - never dFdx/dFdy(sd)
-// - when a hook needs the field's direction: screen-space derivatives are constant per 2x2
-// hardware quad, so anything built from them (a bevel normal, a reflection vector) is quantized
-// into pixel-scale blocks that sharp downstream lookups amplify into crunchy edges. The tile
-// texture is float, so a texel-baseline difference of it is smooth per pixel.
+// osgSlug_SDF_Gradient: em-space gradient of the field (d(sdfDistance)/d(em), points toward the
+// interior), by central differences one tile texel wide; vec2(0.0) if no tile. Use THIS - never
+// dFdx/dFdy(sdfDistance) - when a hook needs the field's direction: screen-space derivatives are
+// constant per 2x2 hardware quad, so anything built from them (a bevel normal, a reflection vector)
+// is quantized into pixel-scale blocks that sharp downstream lookups amplify into crunchy edges.
+// The tile texture is float, so a texel-baseline difference of it is smooth per pixel.
 float osgSlug_SDF_Sample(vec2 emCoord);
 vec2 osgSlug_SDF_Gradient(vec2 emCoord);
 
-// osgSlug_SDF_BevelNormal: tilts flatNormal toward the shape's edge as sd approaches 0.5, giving a
-// smoothly-curved "dome"/bevel look across any tile-baked shape (badge, glyph, whatever) instead
-// of a flat facet. tangentU/tangentV are the world-space axes the em-space gradient's x/y map onto
-// (e.g. camRight/camUp for a camera-facing, un-tilted shape). bevelWidth is in sd units
-// (0.5=edge..1.0=deep interior); bevelStrength scales how far the normal tilts at the rim.
+// osgSlug_SDF_BevelNormal: tilts flatNormal toward the shape's edge as sdfDistance approaches 0.5,
+// giving a smoothly-curved "dome"/bevel look across any tile-baked shape (badge, glyph, whatever)
+// instead of a flat facet. tangentU/tangentV are the world-space axes the em-space gradient's x/y
+// map onto (e.g. camRight/camUp for a camera-facing, un-tilted shape). bevelWidth is in sdfDistance
+// units (0.5=edge..1.0=deep interior); bevelStrength scales how far the normal tilts at the rim.
 // Returns flatNormal unchanged where there's no tile or no bevel.
 vec3 osgSlug_SDF_BevelNormal(
 	vec2 emCoord,
-	float sd,
+	float sdfDistance,
 	vec3 flatNormal,
 	vec3 tangentU,
 	vec3 tangentV,
@@ -348,17 +377,17 @@ vec3 osgSlug_SDF_BevelNormal(
 // just left inline, so osgSlug's pick fragment shader can pull in the SAME functions and get
 // byte-identical coverage decisions instead of re-deriving Slug's own math a second time.
 // Prerequisites (the consuming shader must already have, BEFORE this pragma): #pragma osgSlug
-// fragment_emcoord (geom/fx blocks + osgSlug_FragmentMaskData), `uniform float
+// fragment_emcoord (geom/fx blocks + osgSlug_MaskHookData), `uniform float
 // osg_SimulationTime;`, `uniform bool osgSlug_textMode;`.
 const std::string Atlas::SHADER_LIB_COVERAGE = R"(
 
 // Forward declarations only (safe to repeat across shader objects linked into one Program,
 // unlike function bodies) - this lib's own osgSlug_CoverageFill() below needs them regardless of
 // whether the consuming shader happens to also declare/use them itself (SHADER_FRAG does, later,
-// for its own osgSlug_Fragment/FragmentExt calls; osgSlug's pick fragment shader doesn't need
-// either directly, only through here).
-float osgSlug_FragmentMask(osgSlug_FragmentMaskData data);
-vec2 osgSlug_FragmentEmCoord(vec2 emCoord, inout vec2 emsPerPixel, int effectId, float time);
+// for its own osgSlug_FragmentHook/FragmentExtHook calls; osgSlug's pick fragment shader doesn't
+// need either directly, only through here).
+float osgSlug_MaskHook(osgSlug_MaskHookData data);
+vec2 osgSlug_FragmentEmCoordHook(vec2 emCoord, inout vec2 emsPerPixel, int effectId, float time);
 
 uniform sampler2D osgSlug_curveTexture;
 uniform usampler2D osgSlug_bandTexture;
@@ -474,16 +503,28 @@ float slug_CalcCoverage(float xcov, float ycov, float xwgt, float ywgt) {
 // ------------------------------------------------------------------------------------------------
 // slug_BandY / slug_BandX
 // ------------------------------------------------------------------------------------------------
-int slug_BandY(ivec2 glyphLoc, vec4 bandTransform, vec2 renderCoord) {
-	int q = clamp(int(renderCoord.y * bandTransform.y + bandTransform.w), 0, SLUG_INDIRECTION_SIZE - 1);
+int slug_BandY(slug_Shape shape, vec2 renderCoord) {
+	int q = clamp(
+		int(renderCoord.y * shape.bandTransform.y + shape.bandTransform.w),
+		0,
+		SLUG_INDIRECTION_SIZE - 1
+	);
 
-	return int(texelFetch(osgSlug_bandTexture, ivec2(glyphLoc.x + q, glyphLoc.y), 0).r);
+	return int(texelFetch(osgSlug_bandTexture, ivec2(shape.glyphLoc.x + q, shape.glyphLoc.y), 0).r);
 }
 
-int slug_BandX(ivec2 glyphLoc, vec4 bandTransform, vec2 renderCoord) {
-	int q = clamp(int(renderCoord.x * bandTransform.x + bandTransform.z), 0, SLUG_INDIRECTION_SIZE - 1);
+int slug_BandX(slug_Shape shape, vec2 renderCoord) {
+	int q = clamp(
+		int(renderCoord.x * shape.bandTransform.x + shape.bandTransform.z),
+		0,
+		SLUG_INDIRECTION_SIZE - 1
+	);
 
-	return int(texelFetch(osgSlug_bandTexture, ivec2(glyphLoc.x + SLUG_INDIRECTION_SIZE + q, glyphLoc.y), 0).r);
+	return int(texelFetch(
+		osgSlug_bandTexture,
+		ivec2(shape.glyphLoc.x + SLUG_INDIRECTION_SIZE + q, shape.glyphLoc.y),
+		0
+	).r);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -539,33 +580,28 @@ mat2 slug_EmJacobian(vec2 emsPerPixel) {
 // ------------------------------------------------------------------------------------------------
 // slug_Render
 // ------------------------------------------------------------------------------------------------
-// emJacobian: the em-space change for a one pixel step along screen x (column 0) and screen y
-// (column 1), i.e. mat2(dFdx(em), dFdy(em)); a caller with only per-axis rates passes
-// slug_EmJacobian(emsPerPixel). Axis mode reads only the per-axis pixels per em it implies,
-// 1 / (|dx| + |dy|), which is 1 / fwidth(em).
-float slug_Render(
-	vec2 renderCoord,
-	mat2 emJacobian,
-	vec4 bandTransform,
-	ivec2 glyphLoc,
-	ivec2 bandMax,
-	out int totalIterations
-) {
+// Axis mode reads only the per-axis pixels per em frag.emJacobian implies, 1 / (|dx| + |dy|),
+// which is 1 / fwidth(em).
+float slug_Render(slug_Shape shape, slug_Fragment frag, out int totalIterations) {
 	int curveIndex;
-	vec2 pixelsPerEm = 1.0 / (abs(emJacobian[0]) + abs(emJacobian[1]));
+	vec2 pixelsPerEm = 1.0 / (abs(frag.emJacobian[0]) + abs(frag.emJacobian[1]));
 
 #ifndef OSGSLUG_AA_AXIS
-	vec4 hAcross = slug_RampAcross(emJacobian, pixelsPerEm.x);
+	vec4 hAcross = slug_RampAcross(frag.emJacobian, pixelsPerEm.x);
 #endif
 
-	int bandY = slug_BandY(glyphLoc, bandTransform, renderCoord);
-	int bandX = slug_BandX(glyphLoc, bandTransform, renderCoord);
+	int bandY = slug_BandY(shape, frag.renderCoord);
+	int bandX = slug_BandX(shape, frag.renderCoord);
 
 	float xcov = 0.0;
 	float xwgt = 0.0;
 	int iters = 0;
 
-	uvec2 hbandData = texelFetch(osgSlug_bandTexture, ivec2(glyphLoc.x + 2 * SLUG_INDIRECTION_SIZE + bandY, glyphLoc.y), 0).xy;
+	uvec2 hbandData = texelFetch(
+		osgSlug_bandTexture,
+		ivec2(shape.glyphLoc.x + 2 * SLUG_INDIRECTION_SIZE + bandY, shape.glyphLoc.y),
+		0
+	).xy;
 
 	for(curveIndex = 0; curveIndex < int(hbandData.x); curveIndex++) {
 		iters++;
@@ -574,10 +610,11 @@ float slug_Render(
 		// hbandLoc once and flat-adding curveIndex to its X) so a band's curve-index list
 		// can span more than one texture row - see slughorn.cpp's Atlas::build() comment
 		// at the (now-removed) "count > _texWidth" guard for the full story.
-		ivec2 hbandLoc = slug_CalcBandLoc(glyphLoc, hbandData.y + uint(curveIndex));
+		ivec2 hbandLoc = slug_CalcBandLoc(shape.glyphLoc, hbandData.y + uint(curveIndex));
 		ivec2 curveLoc = ivec2(texelFetch(osgSlug_bandTexture, hbandLoc, 0).xy);
 
-		vec4 p12 = texelFetch(osgSlug_curveTexture, curveLoc, 0) - vec4(renderCoord, renderCoord);
+		vec4 p12 = texelFetch(osgSlug_curveTexture, curveLoc, 0) -
+			vec4(frag.renderCoord, frag.renderCoord);
 
 		// 2026-08-31: same re-derive-per-fetch pattern as slug_CalcBandLoc above, now applied to
 		// a curve's own second texel - needed once packTextures() (slughorn.cpp) started
@@ -587,7 +624,8 @@ float slug_Render(
 		// next to the texture fetch and sqrt-based polynomial solve already in this loop.
 		// Shipped as the default (no opt-in flag) - lossless, and verified bit-identical
 		// against the pre-sharing renderer at real CJK-atlas scale.
-		vec2 p3 = texelFetch(osgSlug_curveTexture, slug_CalcCurveLoc(curveLoc, 1), 0).xy - renderCoord;
+		vec2 p3 = texelFetch(osgSlug_curveTexture, slug_CalcCurveLoc(curveLoc, 1), 0).xy -
+			frag.renderCoord;
 
 		if(max(max(p12.x, p12.z), p3.x) * pixelsPerEm.x < -SLUG_AA_REACH) break;
 
@@ -621,12 +659,15 @@ float slug_Render(
 	float ywgt = 0.0;
 
 #ifndef OSGSLUG_AA_AXIS
-	vec4 vAcross = slug_RampAcross(emJacobian, pixelsPerEm.y);
+	vec4 vAcross = slug_RampAcross(frag.emJacobian, pixelsPerEm.y);
 #endif
 
 	uvec2 vbandData = texelFetch(
 		osgSlug_bandTexture,
-		ivec2(glyphLoc.x + 2 * SLUG_INDIRECTION_SIZE + bandMax.y + 1 + bandX, glyphLoc.y),
+		ivec2(
+			shape.glyphLoc.x + 2 * SLUG_INDIRECTION_SIZE + shape.bandMax.y + 1 + bandX,
+			shape.glyphLoc.y
+		),
 		0
 	).xy;
 
@@ -634,13 +675,15 @@ float slug_Render(
 		iters++;
 
 		// See the matching comment in the horizontal-band loop above.
-		ivec2 vbandLoc = slug_CalcBandLoc(glyphLoc, vbandData.y + uint(curveIndex));
+		ivec2 vbandLoc = slug_CalcBandLoc(shape.glyphLoc, vbandData.y + uint(curveIndex));
 		ivec2 curveLoc = ivec2(texelFetch(osgSlug_bandTexture, vbandLoc, 0).xy);
 
-		vec4 p12 = texelFetch(osgSlug_curveTexture, curveLoc, 0) - vec4(renderCoord, renderCoord);
+		vec4 p12 = texelFetch(osgSlug_curveTexture, curveLoc, 0) -
+			vec4(frag.renderCoord, frag.renderCoord);
 
 		// See the matching endpoint-sharing tradeoff comment in the horizontal-band loop above.
-		vec2 p3 = texelFetch(osgSlug_curveTexture, slug_CalcCurveLoc(curveLoc, 1), 0).xy - renderCoord;
+		vec2 p3 = texelFetch(osgSlug_curveTexture, slug_CalcCurveLoc(curveLoc, 1), 0).xy -
+			frag.renderCoord;
 
 		if(max(max(p12.y, p12.w), p3.y) * pixelsPerEm.y < -SLUG_AA_REACH) break;
 
@@ -758,36 +801,33 @@ float slug_DistanceToCurve(vec2 p1, vec2 p2, vec2 p3) {
 // the walked axis within half a pixel of the point is walked; a curve seen twice cannot change
 // the minimum.
 float slug_RenderStroke(
-	vec2 renderCoord,
-	mat2 emJacobian,
-	vec4 bandTransform,
-	ivec2 glyphLoc,
-	ivec2 bandMax,
+	slug_Shape shape,
+	slug_Fragment frag,
 	float radius,
 	out int totalIterations
 ) {
-	vec2 emsPerPixel = abs(emJacobian[0]) + abs(emJacobian[1]);
+	vec2 emsPerPixel = abs(frag.emJacobian[0]) + abs(frag.emJacobian[1]);
 	float emPerPixel = max(0.5 * (emsPerPixel.x + emsPerPixel.y), 1e-12);
 
-	int bandY = slug_BandY(glyphLoc, bandTransform, renderCoord);
-	int bandX = slug_BandX(glyphLoc, bandTransform, renderCoord);
-	int hHeaders = glyphLoc.x + 2 * SLUG_INDIRECTION_SIZE;
-	int vHeaders = hHeaders + bandMax.y + 1;
-	uint hcount = texelFetch(osgSlug_bandTexture, ivec2(hHeaders + bandY, glyphLoc.y), 0).x;
-	uint vcount = texelFetch(osgSlug_bandTexture, ivec2(vHeaders + bandX, glyphLoc.y), 0).x;
+	int bandY = slug_BandY(shape, frag.renderCoord);
+	int bandX = slug_BandX(shape, frag.renderCoord);
+	int hHeaders = shape.glyphLoc.x + 2 * SLUG_INDIRECTION_SIZE;
+	int vHeaders = hHeaders + shape.bandMax.y + 1;
+	uint hcount = texelFetch(osgSlug_bandTexture, ivec2(hHeaders + bandY, shape.glyphLoc.y), 0).x;
+	uint vcount = texelFetch(osgSlug_bandTexture, ivec2(vHeaders + bandX, shape.glyphLoc.y), 0).x;
 	bool horizontal = hcount <= vcount;
 
 	// The band axis is perpendicular to the sort axis: h-bands slice y, v-bands slice x.
-	float coord = horizontal ? renderCoord.y : renderCoord.x;
-	float bandScale = horizontal ? bandTransform.y : bandTransform.x;
-	float bandOffset = horizontal ? bandTransform.w : bandTransform.z;
-	int indir = glyphLoc.x + (horizontal ? 0 : SLUG_INDIRECTION_SIZE);
+	float coord = horizontal ? frag.renderCoord.y : frag.renderCoord.x;
+	float bandScale = horizontal ? shape.bandTransform.y : shape.bandTransform.x;
+	float bandOffset = horizontal ? shape.bandTransform.w : shape.bandTransform.z;
+	int indir = shape.glyphLoc.x + (horizontal ? 0 : SLUG_INDIRECTION_SIZE);
 	int headers = horizontal ? hHeaders : vHeaders;
 	float fringe = 0.5 * emPerPixel;
 	int qFirst = clamp(int((coord - fringe) * bandScale + bandOffset), 0, SLUG_INDIRECTION_SIZE - 1);
 	int qLast = clamp(int((coord + fringe) * bandScale + bandOffset), 0, SLUG_INDIRECTION_SIZE - 1);
-	int first = int(texelFetch(osgSlug_bandTexture, ivec2(indir + qFirst, glyphLoc.y), 0).r);
-	int last = int(texelFetch(osgSlug_bandTexture, ivec2(indir + qLast, glyphLoc.y), 0).r);
+	int first = int(texelFetch(osgSlug_bandTexture, ivec2(indir + qFirst, shape.glyphLoc.y), 0).r);
+	int last = int(texelFetch(osgSlug_bandTexture, ivec2(indir + qLast, shape.glyphLoc.y), 0).r);
 
 	// Curve points are taken relative to the pixel, so the cutoff is relative too.
 	float cutoff = -radius - emPerPixel;
@@ -795,13 +835,19 @@ float slug_RenderStroke(
 	int iters = 0;
 
 	for(int band = first; band <= last; band++) {
-		uvec2 bandData = texelFetch(osgSlug_bandTexture, ivec2(headers + band, glyphLoc.y), 0).xy;
+		uvec2 bandData = texelFetch(
+			osgSlug_bandTexture,
+			ivec2(headers + band, shape.glyphLoc.y),
+			0
+		).xy;
 
 		for(int ci = 0; ci < int(bandData.x); ci++) {
-			ivec2 bandLoc = slug_CalcBandLoc(glyphLoc, bandData.y + uint(ci));
+			ivec2 bandLoc = slug_CalcBandLoc(shape.glyphLoc, bandData.y + uint(ci));
 			ivec2 curveLoc = ivec2(texelFetch(osgSlug_bandTexture, bandLoc, 0).xy);
-			vec4 p12 = texelFetch(osgSlug_curveTexture, curveLoc, 0) - vec4(renderCoord, renderCoord);
-			vec2 p3 = texelFetch(osgSlug_curveTexture, slug_CalcCurveLoc(curveLoc, 1), 0).xy - renderCoord;
+			vec4 p12 = texelFetch(osgSlug_curveTexture, curveLoc, 0) -
+				vec4(frag.renderCoord, frag.renderCoord);
+			vec2 p3 = texelFetch(osgSlug_curveTexture, slug_CalcCurveLoc(curveLoc, 1), 0).xy -
+				frag.renderCoord;
 			float maxCoord = horizontal ? max(max(p12.x, p12.z), p3.x) : max(max(p12.y, p12.w), p3.y);
 
 			if(maxCoord < cutoff) break;
@@ -828,31 +874,24 @@ float slug_RenderStroke(
 // ------------------------------------------------------------------------------------------------
 #pragma import_defines ( OSGSLUG_NO_MSAA )
 
-float slug_RenderText(
-	vec2 renderCoord,
-	mat2 emJacobian,
-	vec4 bandTransform,
-	ivec2 glyphLoc,
-	ivec2 bandMax,
-	out int totalIterations
-) {
-	vec2 emsPerPixel = abs(emJacobian[0]) + abs(emJacobian[1]);
+float slug_RenderText(slug_Shape shape, slug_Fragment frag, out int totalIterations) {
+	vec2 emsPerPixel = abs(frag.emJacobian[0]) + abs(frag.emJacobian[1]);
 	float ppem = 1.0 / max(emsPerPixel.x, emsPerPixel.y);
 
 	int iters;
-	float c = slug_Render(renderCoord, emJacobian, bandTransform, glyphLoc, bandMax, iters);
+	float c = slug_Render(shape, frag, iters);
 
 #ifndef OSGSLUG_NO_MSAA
 	if(ppem < 16.0) {
-		mat2 sub = emJacobian * 0.5;
-		vec2 dx = emJacobian[0] * 0.25;
-		vec2 dy = emJacobian[1] * 0.25;
+		mat2 sub = frag.emJacobian * 0.5;
+		vec2 dx = frag.emJacobian[0] * 0.25;
+		vec2 dy = frag.emJacobian[1] * 0.25;
 		int i1, i2, i3, i4;
 		float msaa = 0.25 * (
-			slug_Render(renderCoord - dx - dy, sub, bandTransform, glyphLoc, bandMax, i1) +
-			slug_Render(renderCoord + dx - dy, sub, bandTransform, glyphLoc, bandMax, i2) +
-			slug_Render(renderCoord - dx + dy, sub, bandTransform, glyphLoc, bandMax, i3) +
-			slug_Render(renderCoord + dx + dy, sub, bandTransform, glyphLoc, bandMax, i4)
+			slug_Render(shape, slug_Fragment(frag.renderCoord - dx - dy, sub), i1) +
+			slug_Render(shape, slug_Fragment(frag.renderCoord + dx - dy, sub), i2) +
+			slug_Render(shape, slug_Fragment(frag.renderCoord - dx + dy, sub), i3) +
+			slug_Render(shape, slug_Fragment(frag.renderCoord + dx + dy, sub), i4)
 		);
 		float msaaAmount = 1.0 - smoothstep(8.0, 16.0, ppem);
 
@@ -940,11 +979,8 @@ float osgSlug_PatternFill(int index, vec2 em, vec2 emsPerPixel, out int iteratio
 	vec2 tileEmsPerPixel = abs(col0) * emsPerPixel.x + abs(col1) * emsPerPixel.y;
 
 	return slug_Render(
-		pd.cell.xy + q,
-		slug_EmJacobian(tileEmsPerPixel),
-		pd.bandTransform,
-		ivec2(pd.shapeData.xy),
-		ivec2(pd.shapeData.zw),
+		slug_Shape(pd.bandTransform, ivec2(pd.shapeData.xy), ivec2(pd.shapeData.zw)),
+		slug_Fragment(pd.cell.xy + q, slug_EmJacobian(tileEmsPerPixel)),
 		iterations
 	);
 }
@@ -952,10 +988,10 @@ float osgSlug_PatternFill(int index, vec2 em, vec2 emsPerPixel, out int iteratio
 
 // Computes Slug's own analytic fill coverage [0,1] for the CURRENT fragment, exactly like
 // main()'s own (former) inline computation - INCLUDING the same early mask discard (see
-// osgSlug_FragmentMask's own doc comment in SHADER_FRAGMENT_EMCOORD): a masked-away fragment
+// osgSlug_MaskHook's own doc comment in SHADER_FRAGMENT_EMCOORD): a masked-away fragment
 // never returns from this call at all, same as before.
 //
-// Deliberately excludes osgSlug_FragmentExt (glow/halo effects can make a fragment visible even
+// Deliberately excludes osgSlug_FragmentExtHook (glow/halo effects can make a fragment visible even
 // where Slug's own fill is exactly 0) and the text-mode stem-darkening/gamma reshaping main()
 // applies afterward (an AA-only cosmetic adjustment on values already inside (0,1); immaterial to a
 // covered/not-covered decision).
@@ -965,23 +1001,26 @@ float osgSlug_PatternFill(int index, vec2 em, vec2 emsPerPixel, out int iteratio
 // out iterations: slug_Render's own iteration count, needed only for main()'s heatmap debug
 // modes - a pick fragment shader can likewise ignore it via a throwaway local.
 float osgSlug_CoverageFill(out float maskFill, out int iterations) {
-	ivec2 glyphLoc = ivec2(fx.shapeData.xy);
-	ivec2 bandMax = ivec2(fx.shapeData.zw);
 	vec2 emsPerPixel = fwidth(geom.emCoord);
 	vec2 emDx = dFdx(geom.emCoord);
 	vec2 emDy = dFdy(geom.emCoord);
 
 	// Patterns read geom.emCoord, like gradients - the coordinate the drawable authored, not
-	// osgSlug_FragmentEmCoord's - so the rate is kept before the hook can rewrite it.
+	// osgSlug_FragmentEmCoordHook's - so the rate is kept before the hook can rewrite it.
 	vec2 paintEmsPerPixel = emsPerPixel;
 
-	maskFill = osgSlug_FragmentMask(
-		osgSlug_FragmentMaskData(geom.emCoord, geom.uv, emsPerPixel, osg_SimulationTime)
+	maskFill = osgSlug_MaskHook(
+		osgSlug_MaskHookData(geom.emCoord, geom.uv, emsPerPixel, osg_SimulationTime)
 	);
 
 	if(maskFill < 0.001) discard;
 
-	vec2 renderCoord = osgSlug_FragmentEmCoord(geom.emCoord, emsPerPixel, fx.effectId, osg_SimulationTime);
+	vec2 renderCoord = osgSlug_FragmentEmCoordHook(
+		geom.emCoord,
+		emsPerPixel,
+		fx.effectId,
+		osg_SimulationTime
+	);
 	vec2 pixelsPerEm = 1.0 / emsPerPixel;
 
 	// The hook may rewrite emsPerPixel (Sluggit, tiling); each em axis of the Jacobian is rescaled
@@ -992,12 +1031,15 @@ float osgSlug_CoverageFill(out float maskFill, out int iterations) {
 #ifdef OSGSLUG_UNIT_SQUARE
 	float fill = slug_RenderUnitSquare(renderCoord, pixelsPerEm, iterations);
 #else
+	slug_Shape shape = slug_Shape(fx.bandTransform, ivec2(fx.shapeData.xy), ivec2(fx.shapeData.zw));
+	slug_Fragment frag = slug_Fragment(renderCoord, emJacobian);
+
 	// The shape's kind picks the method: a stroke radius means its curves are a centerline.
 	float fill = fx.strokeRadius > 0.0
-		? slug_RenderStroke(renderCoord, emJacobian, fx.bandTransform, glyphLoc, bandMax, fx.strokeRadius, iterations)
+		? slug_RenderStroke(shape, frag, fx.strokeRadius, iterations)
 		: osgSlug_textMode
-			? slug_RenderText(renderCoord, emJacobian, fx.bandTransform, glyphLoc, bandMax, iterations)
-			: slug_Render(renderCoord, emJacobian, fx.bandTransform, glyphLoc, bandMax, iterations)
+			? slug_RenderText(shape, frag, iterations)
+			: slug_Render(shape, frag, iterations)
 	;
 #endif
 
@@ -1018,10 +1060,10 @@ float osgSlug_CoverageFill(out float maskFill, out int iterations) {
 )";
 
 // #pragma osgSlug fragment - SHADER_FRAGMENT_EMCOORD plus a default (identity passthrough)
-// osgSlug_FragmentEmCoord body, merged into one pragma - see Atlas.hpp's declaration comment for the
-// safety invariant (exactly one shader object per Program may ever pull this).
+// osgSlug_FragmentEmCoordHook body, merged into one pragma - see Atlas.hpp's declaration comment
+// for the safety invariant (exactly one shader object per Program may ever pull this).
 const std::string Atlas::SHADER_FRAGMENT = SHADER_FRAGMENT_EMCOORD + R"(
-vec2 osgSlug_FragmentEmCoord(vec2 emCoord, inout vec2 emsPerPixel, int effectId, float time) {
+vec2 osgSlug_FragmentEmCoordHook(vec2 emCoord, inout vec2 emsPerPixel, int effectId, float time) {
 	return emCoord;
 }
 )";
@@ -1055,7 +1097,7 @@ uniform float osg_SimulationTime;
 uniform vec2 osgSlug_viewport; // live viewport size (Atlas::ViewportUniformCallback)
 
 // Defined in the linked effects or noop unit.
-osgSlug_VertexResult osgSlug_Vertex(osgSlug_VertexData data);
+osgSlug_VertexHookResult osgSlug_VertexHook(osgSlug_VertexHookData data);
 
 // +/-1 at quad-boundary corners (uv is exactly 0 or 1 there), 0 for interior grid vertices
 // (SubdividedDrawable) so they are never pushed.
@@ -1084,7 +1126,7 @@ void main() {
 
 	int effectId = int(ld.effectData.x + 0.5);
 
-	osgSlug_VertexData vData;
+	osgSlug_VertexHookData vData;
 
 	vData.pos = a_position.xyz;
 	vData.emCoord = a_emCoord.xy;
@@ -1104,7 +1146,7 @@ void main() {
 	vData.axisY = ld.axisY;
 #endif
 
-	osgSlug_VertexResult r = osgSlug_Vertex(vData);
+	osgSlug_VertexHookResult r = osgSlug_VertexHook(vData);
 
 	// Rasterization-space fudge, applied at the LAST possible moment: push boundary corners
 	// outward by the pixel AA margin plus any authored layer.bleed, and push emCoord by the
@@ -1155,7 +1197,7 @@ uniform mat4 osg_ModelViewProjectionMatrix;
 uniform float osg_SimulationTime;
 
 // Defined in the linked effects or noop unit.
-osgSlug_VertexResult osgSlug_Vertex(osgSlug_VertexData data);
+osgSlug_VertexHookResult osgSlug_VertexHook(osgSlug_VertexHookData data);
 
 struct osgSlug_DecalLayerData {
 	vec4 color;
@@ -1194,7 +1236,7 @@ void main() {
 	// projection back onto the sphere.
 	vec3 world = sphereR > 0.0 ? normalize(planePos) * sphereR : planePos;
 
-	osgSlug_VertexData vData;
+	osgSlug_VertexHookData vData;
 
 	vData.pos = world;
 	vData.emCoord = a_emCoord.xy;
@@ -1211,7 +1253,7 @@ void main() {
 	vData.axisX = vec4(1.0, 0.0, 0.0, 1.0);
 	vData.axisY = vec4(0.0, 1.0, 0.0, 1.0);
 
-	osgSlug_VertexResult r = osgSlug_Vertex(vData);
+	osgSlug_VertexHookResult r = osgSlug_VertexHook(vData);
 	vec3 pos = r.pos;
 
 	geom.emCoord = r.emCoord;
@@ -1281,8 +1323,8 @@ layout(std430, binding = @osgSlug::atlas.sdfTiles@) readonly buffer SDFTileBuffe
 #pragma osgx::sdf SAMPLING,TILE
 
 // osgSlug_SDF_Sample: signed distance at an ARBITRARY em-space coordinate - same tile mapping as
-// the sd the hooks already receive (0.5=edge, >0.5=interior); returns -1.0 if this shape has no
-// baked tile.
+// the sdfDistance the hooks already receive (0.5=edge, >0.5=interior); returns -1.0 if this shape
+// has no baked tile.
 float osgSlug_SDF_Sample(vec2 emCoord) {
 	if(fx.sdfTile < 0) return -1.0;
 
@@ -1291,9 +1333,9 @@ float osgSlug_SDF_Sample(vec2 emCoord) {
 	return osgx_SDF_TileSample(osgSlug_sdfTexture, tile.rect, tile.frame, emCoord, osgSlug_sdfType);
 }
 
-// osgSlug_SDF_Gradient: em-space gradient of the field (d(sd)/d(em), points toward the interior);
-// vec2(0.0) if no tile. See osgx_SDF_TileGradient's own comment for why central differences, not
-// dFdx/dFdy(sd).
+// osgSlug_SDF_Gradient: em-space gradient of the field (d(sdfDistance)/d(em), points toward the
+// interior); vec2(0.0) if no tile. See osgx_SDF_TileGradient's own comment for why central
+// differences, not dFdx/dFdy(sdfDistance).
 vec2 osgSlug_SDF_Gradient(vec2 emCoord) {
 	if(fx.sdfTile < 0) return vec2(0.0);
 
@@ -1302,16 +1344,16 @@ vec2 osgSlug_SDF_Gradient(vec2 emCoord) {
 	return osgx_SDF_TileGradient(osgSlug_sdfTexture, tile.rect, tile.frame, emCoord, osgSlug_sdfType);
 }
 
-// osgSlug_SDF_BevelNormal: tilts flatNormal toward the shape's edge as sd approaches 0.5, giving a
-// smoothly-curved "dome"/bevel look across any tile-baked shape (badge, glyph, whatever) instead
-// of a flat facet. tangentU/tangentV are the world-space axes the em-space gradient's x/y map onto
-// (e.g. camRight/camUp for a camera-facing, un-tilted shape). bevelWidth is in sd units
-// (0.5=edge..1.0=deep interior); bevelStrength scales how far the normal tilts at the rim.
+// osgSlug_SDF_BevelNormal: tilts flatNormal toward the shape's edge as sdfDistance approaches 0.5,
+// giving a smoothly-curved "dome"/bevel look across any tile-baked shape (badge, glyph, whatever)
+// instead of a flat facet. tangentU/tangentV are the world-space axes the em-space gradient's x/y
+// map onto (e.g. camRight/camUp for a camera-facing, un-tilted shape). bevelWidth is in sdfDistance
+// units (0.5=edge..1.0=deep interior); bevelStrength scales how far the normal tilts at the rim.
 // Returns flatNormal unchanged where there's no tile or no bevel. Thin em-coord wrapper over
 // osgx_SDF_BevelNormal, which takes an already-resolved gradient instead of a coord.
 vec3 osgSlug_SDF_BevelNormal(
 	vec2 emCoord,
-	float sd,
+	float sdfDistance,
 	vec3 flatNormal,
 	vec3 tangentU,
 	vec3 tangentV,
@@ -1319,12 +1361,18 @@ vec3 osgSlug_SDF_BevelNormal(
 	float bevelStrength
 ) {
 	return osgx_SDF_BevelNormal(
-		osgSlug_SDF_Gradient(emCoord), sd, flatNormal, tangentU, tangentV, bevelWidth, bevelStrength
+		osgSlug_SDF_Gradient(emCoord),
+		sdfDistance,
+		flatNormal,
+		tangentU,
+		tangentV,
+		bevelWidth,
+		bevelStrength
 	);
 }
 
 // The tile's distance range (frame.w, em-space half-bandwidth), or 0.0 for no tile - feeds
-// osgSlug_FragmentExtData.sdfRange (SHADER_FRAG's main()). Kept here, as a function, instead of
+// osgSlug_FragmentExtHookData.sdfRange (SHADER_FRAG's main()). Kept here, as a function, instead of
 // main() indexing sdfTiles[] inline, so main() calls one name either way and needs no #ifdef
 // of its own - the #else branch below is the actual gate.
 float osgSlug_SDF_TileRange(int sdfTile) {
@@ -1338,7 +1386,7 @@ vec2 osgSlug_SDF_Gradient(vec2 emCoord) { return vec2(0.0); }
 
 vec3 osgSlug_SDF_BevelNormal(
 	vec2 emCoord,
-	float sd,
+	float sdfDistance,
 	vec3 flatNormal,
 	vec3 tangentU,
 	vec3 tangentV,
@@ -1420,12 +1468,18 @@ float osgSlug_Fragment_FadeOut(float time, float fadeBegin, float fadeEnd) {
 	return 1.0 - smoothstep(fadeBegin, fadeEnd, time);
 }
 
-vec4 osgSlug_Effect_GlowSDF(float sd, float sdfRange, vec4 layerColor, float effectParam, out int blendMode) {
+vec4 osgSlug_Effect_GlowSDF(
+	float sdfDistance,
+	float sdfRange,
+	vec4 layerColor,
+	float effectParam,
+	out int blendMode
+) {
 	blendMode = 0;
 
 	if(sdfRange <= 0.0) return vec4(0.0);
 
-	float dist = 0.5 - sd;
+	float dist = 0.5 - sdfDistance;
 	float distEm = dist * 2.0 * sdfRange;
 
 	const float SEAM_HALF_EM = 0.005;
@@ -1517,22 +1571,15 @@ vec2 slug_EmToUV(vec2 emCoord, vec4 bandTransform) {
 // ================================================================================================
 // slug_ApplyDebug
 // ================================================================================================
-vec4 slug_ApplyDebug(
-	float fill,
-	vec2 emCoord,
-	vec4 layerColor,
-	ivec2 glyphLoc,
-	vec4 bandTransform,
-	int iterations
-) {
-	vec2 bandCoord = emCoord * bandTransform.xy + bandTransform.zw;
+vec4 slug_ApplyDebug(slug_Shape shape, float fill, vec2 emCoord, vec4 layerColor, int iterations) {
+	vec2 bandCoord = emCoord * shape.bandTransform.xy + shape.bandTransform.zw;
 
 	int qY = clamp(int(bandCoord.y), 0, SLUG_INDIRECTION_SIZE - 1);
 	int qX = clamp(int(bandCoord.x), 0, SLUG_INDIRECTION_SIZE - 1);
 
 	ivec2 bandIdx = ivec2(
-		int(texelFetch(osgSlug_bandTexture, ivec2(glyphLoc.x + SLUG_INDIRECTION_SIZE + qX, glyphLoc.y), 0).r),
-		int(texelFetch(osgSlug_bandTexture, ivec2(glyphLoc.x + qY, glyphLoc.y), 0).r)
+		int(texelFetch(osgSlug_bandTexture, ivec2(shape.glyphLoc.x + SLUG_INDIRECTION_SIZE + qX, shape.glyphLoc.y), 0).r),
+		int(texelFetch(osgSlug_bandTexture, ivec2(shape.glyphLoc.x + qY, shape.glyphLoc.y), 0).r)
 	);
 
 	if(osgSlug_debugMode == 1) {
@@ -1542,10 +1589,10 @@ vec4 slug_ApplyDebug(
 		return vec4(checker ? layerColor.rgb : altColor, fill * layerColor.a);
 	}
 
-	int bY_prev = int(texelFetch(osgSlug_bandTexture, ivec2(glyphLoc.x + max(qY - 1, 0), glyphLoc.y), 0).r);
-	int bY_next = int(texelFetch(osgSlug_bandTexture, ivec2(glyphLoc.x + min(qY + 1, SLUG_INDIRECTION_SIZE - 1), glyphLoc.y), 0).r);
-	int bX_prev = int(texelFetch(osgSlug_bandTexture, ivec2(glyphLoc.x + SLUG_INDIRECTION_SIZE + max(qX - 1, 0), glyphLoc.y), 0).r);
-	int bX_next = int(texelFetch(osgSlug_bandTexture, ivec2(glyphLoc.x + SLUG_INDIRECTION_SIZE + min(qX + 1, SLUG_INDIRECTION_SIZE - 1), glyphLoc.y), 0).r);
+	int bY_prev = int(texelFetch(osgSlug_bandTexture, ivec2(shape.glyphLoc.x + max(qY - 1, 0), shape.glyphLoc.y), 0).r);
+	int bY_next = int(texelFetch(osgSlug_bandTexture, ivec2(shape.glyphLoc.x + min(qY + 1, SLUG_INDIRECTION_SIZE - 1), shape.glyphLoc.y), 0).r);
+	int bX_prev = int(texelFetch(osgSlug_bandTexture, ivec2(shape.glyphLoc.x + SLUG_INDIRECTION_SIZE + max(qX - 1, 0), shape.glyphLoc.y), 0).r);
+	int bX_next = int(texelFetch(osgSlug_bandTexture, ivec2(shape.glyphLoc.x + SLUG_INDIRECTION_SIZE + min(qX + 1, SLUG_INDIRECTION_SIZE - 1), shape.glyphLoc.y), 0).r);
 
 	// dY/dX is fwidth(bandCoord) ~= INDIRECTION_SIZE / (shape's screen size in pixels) --
 	// meant to antialias this highlight over ~1 screen pixel. For a shape small enough on
@@ -1613,8 +1660,8 @@ float slug_StemDarken(float coverage, float brightness, float ppem) {
 }
 
 // Defined in the linked effects or noop unit.
-vec2 osgSlug_FragmentEmCoord(vec2 emCoord, inout vec2 emsPerPixel, int effectId, float time);
-vec4 osgSlug_Fragment(osgSlug_FragmentData data);
+vec2 osgSlug_FragmentEmCoordHook(vec2 emCoord, inout vec2 emsPerPixel, int effectId, float time);
+vec4 osgSlug_FragmentHook(osgSlug_FragmentHookData data);
 
 // Early mask hook: called BEFORE slug_Render (see main() below), so it can discard fragments
 // outside the mask without ever paying for Slug's curve-band loop on them. Defined in its own
@@ -1622,19 +1669,19 @@ vec4 osgSlug_Fragment(osgSlug_FragmentData data);
 // real mask evaluation (not a no-op like every other hook's default) - masking is automatic,
 // no user-authored hook required. Returns coverage in [0,1] (invert already applied); main()
 // discards below threshold and folds the surviving value into the final alpha after
-// osgSlug_Fragment/osgSlug_FragmentExt run, completely unaware masking exists.
-float osgSlug_FragmentMask(osgSlug_FragmentMaskData data);
+// osgSlug_FragmentHook/osgSlug_FragmentExtHook run, completely unaware masking exists.
+float osgSlug_MaskHook(osgSlug_MaskHookData data);
 
 // Pre-discard hook: fires for EVERY quad fragment, even where fill < 0.001 (outside Slug's
 // own coverage). This is what lets exterior-fragment effects (glow, halos) attach to a
 // standard Slug drawable without a separate SDF-only program - contrast with
-// osgSlug_Fragment(), which only ever sees fragments Slug already considers covered.
+// osgSlug_FragmentHook(), which only ever sees fragments Slug already considers covered.
 // Defined in its own always-linked unit (see Atlas::SHADER_NOOP_FRAGMENT_EXT), independent
-// of osgSlug_Fragment's effects unit, so existing custom effects units never need to know
+// of osgSlug_FragmentHook's effects unit, so existing custom effects units never need to know
 // this hook exists.
 //
-// data.sd: baked SDF/MSDF distance for this fragment (median-of-three for an MSDF atlas) - 0.5=edge,
-// >0.5=interior, or -1.0 if this shape has no baked tile.
+// data.sdfDistance: baked SDF/MSDF distance for this fragment (median-of-three for an MSDF atlas) -
+// 0.5=edge, >0.5=interior, or -1.0 if this shape has no baked tile.
 //
 // Return value: STRAIGHT (non-premultiplied) alpha - rgb is the true color, alpha is coverage.
 // main() premultiplies internally (osgSlug's fragment output + blend func are premultiplied
@@ -1653,7 +1700,7 @@ float osgSlug_FragmentMask(osgSlug_FragmentMaskData data);
 //
 // data.emsPerPixel: fwidth(geom.emCoord) in the raw (untiled) coordinate space. Multiply a
 // target em-space width by emsPerPixel to get a constant screen-size effect at any zoom.
-vec4 osgSlug_FragmentExt(osgSlug_FragmentExtData data, out int blendMode);
+vec4 osgSlug_FragmentExtHook(osgSlug_FragmentExtHookData data, out int blendMode);
 
 void main() {
 	// Below this, fill/alpha/coverage values are treated as fully transparent.
@@ -1667,9 +1714,9 @@ void main() {
 	// Layer mask: 0 = all visible (default). Non-zero: discard if the layer's bit is clear.
 	if(osgSlug_layerMask != 0 && (osgSlug_layerMask & (1 << int(geom.layerIndex + 0.5))) == 0) discard;
 
-	ivec2 glyphLoc = ivec2(fx.shapeData.xy);
+	slug_Shape shape = slug_Shape(fx.bandTransform, ivec2(fx.shapeData.xy), ivec2(fx.shapeData.zw));
 
-	// fwidth on the raw varying, no discontinuities. osgSlug_FragmentEmCoord may scale it for
+	// fwidth on the raw varying, no discontinuities. osgSlug_FragmentEmCoordHook may scale it for
 	// effects like tiling (where fract would make fwidth unreliable at tile boundaries).
 	vec2 emsPerPixel = fwidth(geom.emCoord);
 
@@ -1686,11 +1733,11 @@ void main() {
 
 	// Early-out BEFORE slug_Render's curve-band loop: a mask that only reveals e.g. 10% of a
 	// shape would otherwise still pay the full band-loop cost on the other 90% of fragments,
-	// since the old design only gated osgSlug_Fragment's output at the very end of main(). Mask
+	// since the old design only gated osgSlug_FragmentHook's output at the very end of main(). Mask
 	// coverage never depends on Slug's own fill, so it can (and now does) run first. Fragments
 	// on the mask's AA boundary survive here (maskFill > 0 but < 1) and still need slug_Render's
 	// real coverage - osgSlug_maskFill is folded into the final alpha further down, once
-	// osgSlug_Fragment/osgSlug_FragmentExt have run.
+	// osgSlug_FragmentHook/osgSlug_FragmentExtHook have run.
 	//
 	// osgSlug_CoverageFill() (coverage_lib) does exactly this early-mask-then-Slug-fill sequence
 	// - including the discard above if the mask rejects this fragment outright - and returns the
@@ -1752,11 +1799,11 @@ void main() {
 		effectiveColor = vec4(gc.rgb, gc.a * geom.color.a);
 	}
 
-	// Compute sd once; -1.0 means no tile registered. Shared by fData and feData.
-	float sd = osgSlug_SDF_Sample(geom.emCoord);
+	// Compute sdfDistance once; -1.0 means no tile registered. Shared by fData and feData.
+	float sdfDistance = osgSlug_SDF_Sample(geom.emCoord);
 
-	// Build osgSlug_FragmentData once; shared by all osgSlug_Fragment call sites below.
-	osgSlug_FragmentData fData;
+	// Build osgSlug_FragmentHookData once; shared by all osgSlug_FragmentHook call sites below.
+	osgSlug_FragmentHookData fData;
 
 	fData.fill = fill;
 	fData.emCoord = geom.emCoord;
@@ -1764,7 +1811,7 @@ void main() {
 	fData.layerColor = effectiveColor;
 	fData.effectId = fx.effectId;
 	fData.time = osg_SimulationTime;
-	fData.sd = sd;
+	fData.sdfDistance = sdfDistance;
 	fData.effectParam = fx.effectParam;
 	fData.emsPerPixel = emsPerPixel;
 
@@ -1782,26 +1829,26 @@ void main() {
 
 		if(fill < COVERAGE_EPSILON && onEdge < 0.01) discard;
 
-		vec4 fillColor = osgSlug_Fragment(fData);
+		vec4 fillColor = osgSlug_FragmentHook(fData);
 
 		vec4 borderColor = vec4(1.0, 0.0, 0.0, 1.0);
 
 		color = mix(fillColor, borderColor, onEdge);
 
 		// Fold in the mask coverage computed early in main() (see osgSlug_maskFill above), then
-		// premultiply: osgSlug_Fragment returns straight alpha, but every draw call now uses the
-		// premultiplied SrcOver blend func, mask or no mask, so this conversion always happens.
+		// premultiply: osgSlug_FragmentHook returns straight alpha, but every draw call now uses
+		// the premultiplied SrcOver blend func, mask or no mask, so this conversion always happens.
 		color.a *= osgSlug_maskFill;
 		color.rgb *= color.a;
 
 		return;
 	}
 
-	// Build osgSlug_FragmentExtData and call the pre-discard hook.
-	osgSlug_FragmentExtData feData;
+	// Build osgSlug_FragmentExtHookData and call the pre-discard hook.
+	osgSlug_FragmentExtHookData feData;
 
 	feData.fill = fill;
-	feData.sd = sd;
+	feData.sdfDistance = sdfDistance;
 	feData.sdfRange = osgSlug_SDF_TileRange(fx.sdfTile);
 	feData.emCoord = geom.emCoord;
 	feData.uv = geom.uv;
@@ -1813,7 +1860,7 @@ void main() {
 
 	int extBlendMode;
 
-	vec4 extColor = osgSlug_FragmentExt(feData, extBlendMode);
+	vec4 extColor = osgSlug_FragmentExtHook(feData, extBlendMode);
 
 	// Using the "half white" line helps show 3D shapes, so... leaving it in for now.
 	if(fill < COVERAGE_EPSILON && extColor.a < COVERAGE_EPSILON) {
@@ -1828,8 +1875,8 @@ void main() {
 	// No ext contribution (the overwhelmingly common case) - identical to pre-hook behavior.
 	else if(extColor.a < COVERAGE_EPSILON) {
 		color = (osgSlug_debugMode == 0 || osgSlug_debugMode == 6)
-			? osgSlug_Fragment(fData)
-			: slug_ApplyDebug(fill, geom.emCoord, effectiveColor, glyphLoc, fx.bandTransform, iterations)
+			? osgSlug_FragmentHook(fData)
+			: slug_ApplyDebug(shape, fill, geom.emCoord, effectiveColor, iterations)
 		;
 
 		// See the debug-mode-3 branch above for why this always premultiplies.
@@ -1862,9 +1909,8 @@ void main() {
 			? vec4(0.0)
 			: (
 				(osgSlug_debugMode == 0 || osgSlug_debugMode == 6)
-					? osgSlug_Fragment(fData)
-					: slug_ApplyDebug(fill, geom.emCoord, effectiveColor, glyphLoc, fx.bandTransform, iterations
-				)
+					? osgSlug_FragmentHook(fData)
+					: slug_ApplyDebug(shape, fill, geom.emCoord, effectiveColor, iterations)
 			)
 		;
 
@@ -1915,7 +1961,7 @@ uniform bool osgSlug_textMode;
 #pragma osgSlug coverage_lib
 #pragma osgx::picking encode
 
-// osgSlug_FragmentMask() (SHADER_LIB_MASK, always linked as the Program's MaskHook unit - see
+// osgSlug_MaskHook() (SHADER_LIB_MASK, always linked as the Program's MaskHook unit - see
 // Atlas::createProgram()) only forward-declares (SAMPLING_DECL,TILE_DECL) osgx_SDF_TileSample/
 // osgx_SDF_CoverageFromDistance, same as SHADER_FRAG's own comment explains: exactly one shader
 // object per Program supplies the real bodies. For the default Program that's SHADER_FRAG (via
@@ -1976,33 +2022,33 @@ const std::string Atlas::SHADER_NOOP_VERTEX_HOOK = R"(
 
 #pragma osgSlug vertex
 
-osgSlug_VertexResult osgSlug_Vertex(osgSlug_VertexData data) {
+osgSlug_VertexHookResult osgSlug_VertexHook(osgSlug_VertexHookData data) {
 	return osgSlug_VertexDefault(data);
 }
 )";
 
-// The active FragmentHook - this default included - is the ONE unit per Program allowed to pull
-// the body-bearing `fragment` pragma; its old hand-written identity osgSlug_FragmentEmCoord is now
+// The active FragmentHook - this default included - is the ONE unit per Program allowed to pull the
+// body-bearing `fragment` pragma; its old hand-written identity osgSlug_FragmentEmCoordHook is now
 // exactly what `fragment`'s merged default already provides, so it's gone rather than duplicated.
 const std::string Atlas::SHADER_NOOP_FRAGMENT_HOOK = R"(
 #version 430 core
 
 #pragma osgSlug fragment
 
-vec4 osgSlug_Fragment(osgSlug_FragmentData data) {
+vec4 osgSlug_FragmentHook(osgSlug_FragmentHookData data) {
 	return vec4(data.layerColor.rgb, data.fill * data.layerColor.a);
 }
 )";
 
 // FragmentExtHook is always linked as its own shader unit alongside whichever FragmentHook is
 // active (see Atlas.hpp) - it must use the interface-only `fragment_emcoord`, never the
-// body-bearing `fragment`, or it collides with that FragmentHook's own osgSlug_FragmentEmCoord.
+// body-bearing `fragment`, or it collides with that FragmentHook's own osgSlug_FragmentEmCoordHook.
 const std::string Atlas::SHADER_NOOP_FRAGMENT_EXT_HOOK = R"(
 #version 430 core
 
 #pragma osgSlug fragment_emcoord
 
-vec4 osgSlug_FragmentExt(osgSlug_FragmentExtData data, out int blendMode) {
+vec4 osgSlug_FragmentExtHook(osgSlug_FragmentExtHookData data, out int blendMode) {
 	blendMode = 0;
 
 	return vec4(0.0);
@@ -2222,7 +2268,7 @@ void main() {
 // Opt-in via: #pragma osgSlug mask_lib
 //
 // Prerequisites: #pragma osgSlug fragment_emcoord (or fragment) - for osgSlug_MaskData /
-// osgSlug_FragmentData.
+// osgSlug_FragmentHookData.
 //
 // Requires #version 430: the LayerBuffer re-declaration below is a `buffer` (SSBO) block,
 // illegal pre-4.30 - something any hook using mask_lib must declare correctly.
@@ -2313,7 +2359,7 @@ uniform int osgSlug_sdfType; // 0 = SDF (read .r), 1 = MSDF (median of .rgb)
 
 // 1-pixel AA ramp from a signed distance (dist < 0 = inside). emsPerPixel should be
 // data.emsPerPixel (computed once in main(), and possibly overridden by the drawable flavor -
-// see osgSlug_FragmentData.emsPerPixel's comment) rather than a fresh fwidth() call here.
+// see osgSlug_FragmentHookData.emsPerPixel's comment) rather than a fresh fwidth() call here.
 float osgSlug_Mask_Coverage(float dist, vec2 emsPerPixel) {
 	float px = max(emsPerPixel.x, emsPerPixel.y);
 	return clamp(0.5 - dist / px, 0.0, 1.0);
@@ -2340,12 +2386,12 @@ bool osgSlug_Mask_InsideTile(vec2 tileEm) {
 // Debug-only: the raw baked tile texel (.rgb: all three channels of an MSDF, .r only for a plain
 // SDF) at a canvas-space coordinate, before any reconstruction, or vec3(-1.0) if there's no tile
 // or canvasCoord falls outside its baked extent. NOT called by the automatic
-// osgSlug_FragmentMask() pipeline below - osgSlug_FragmentMask returns a coverage float, which
-// has no room for a raw-tile preview. Call this instead from your own FragmentExt/Fragment hook
-// when you want to visualize a baked mask's tile directly (e.g. the --debug-tile flag in
-// osgslug-mask.cpp). Forward-declare it (`vec3 osgSlug_Mask_DebugTile(vec2 canvasCoord);`)
-// plus the ordinary fragment-data pragma - do NOT also pull in the mask pragma library in that
-// hook: this function's BODY is already linked in via the always-present MaskHook shader object, and
+// osgSlug_MaskHook() pipeline below - osgSlug_MaskHook returns a coverage float, which has no room
+// for a raw-tile preview. Call this instead from your own FragmentExtHook/FragmentHook when you
+// want to visualize a baked mask's tile directly (e.g. the --debug-tile flag in osgslug-mask.cpp).
+// Forward-declare it (`vec3 osgSlug_Mask_DebugTile(vec2 canvasCoord);`) plus the ordinary
+// fragment-data pragma - do NOT also pull in the mask pragma library in that hook: this function's
+// BODY is already linked in via the always-present MaskHook shader object, and
 // GLSL rejects the same function being defined twice across shader objects linked into one
 // Program. See osgslug-mask.cpp's HOOK_DEBUG_TILE for the working pattern.
 vec3 osgSlug_Mask_DebugTile(vec2 canvasCoord) {
@@ -2364,10 +2410,10 @@ vec3 osgSlug_Mask_DebugTile(vec2 canvasCoord) {
 
 // Coverage-only mask evaluation: reads osgSlug_mask, returns maskFill in [0,1] (invert already
 // applied). No discard, no color - callers decide what to do with the result. This is what
-// lets it run BEFORE slug_Render (see osgSlug_FragmentMask below, called early in main()) as
+// lets it run BEFORE slug_Render (see osgSlug_MaskHook below, called early in main()) as
 // well as feed the post-slug_Render alpha gate at the end of main() - one computation, two
 // call sites, instead of the old osgSlug_Mask_Evaluate/osgSlug_Mask_Apply pair that both
-// recomputed coverage AND replaced osgSlug_Fragment's color output outright.
+// recomputed coverage AND replaced osgSlug_FragmentHook's color output outright.
 float osgSlug_Mask_CoverageFor(vec2 canvasCoord, vec2 emsPerPixel) {
 	// Null sentinel (Atlas::getNullMask(), bound whenever a RenderGroup has no real mask) --
 	// always fully unmasked. Checked BEFORE invert: a "no mask" state must never invert to
@@ -2509,8 +2555,8 @@ float osgSlug_Mask_CoverageFor(vec2 canvasCoord, vec2 emsPerPixel) {
 }
 )";
 
-// Default (always-linked, NOT opt-in) implementation of the osgSlug_FragmentMask early hook --
-// see main()'s call site in SHADER_FRAG and osgSlug_FragmentMaskData's comment. Unlike
+// Default (always-linked, NOT opt-in) implementation of the osgSlug_MaskHook early hook --
+// see main()'s call site in SHADER_FRAG and osgSlug_MaskHookData's comment. Unlike
 // SHADER_NOOP_FRAGMENT_HOOK/SHADER_NOOP_FRAGMENT_EXT_HOOK, this default is NOT a no-op: it IS
 // the real mask coverage evaluation, so masking works automatically the moment
 // CompositeShape.mask is set, without any user-authored hook. A power user can still override
@@ -2528,7 +2574,7 @@ const std::string Atlas::SHADER_MASK_FRAGMENT_HOOK = R"(
 #pragma osgSlug fragment_emcoord
 #pragma osgSlug mask_lib
 
-float osgSlug_FragmentMask(osgSlug_FragmentMaskData data) {
+float osgSlug_MaskHook(osgSlug_MaskHookData data) {
 	// osgSlug_Mask_CoverageFor() also checks this internally, but checking here first skips the
 	// LayerBuffer read below (see mask_lib's private redeclaration) whenever nothing is masked -
 	// the common case for most drawables most of the time.
@@ -2551,7 +2597,7 @@ const std::string Atlas::SHADER_MASK_FRAGMENT_HOOK_DECAL = R"(
 #pragma osgSlug fragment_emcoord
 #pragma osgSlug mask_lib
 
-float osgSlug_FragmentMask(osgSlug_FragmentMaskData data) {
+float osgSlug_MaskHook(osgSlug_MaskHookData data) {
 	return osgSlug_Mask_CoverageFor(data.uv - vec2(0.5), data.emsPerPixel);
 }
 )";
@@ -2592,8 +2638,8 @@ osg::Program* Atlas::createProgram(const ProgramSpec& spec, const HookList& hook
 	program->addShader(makeVertShader(*vertEffects, spec.types));
 
 	// An empty fragMain means the caller links its own private fragment stage (PathDrawable's
-	// Miter mode) - it has no osgSlug_Fragment/FragmentExt/FragmentMask entry points to substitute
-	// and reads no osgSlug_MaskBlock, so none of the fragment machinery below applies.
+	// Miter mode) - it has no osgSlug_FragmentHook/FragmentExtHook/MaskHook entry points to
+	// substitute and reads no osgSlug_MaskBlock, so none of the fragment machinery below applies.
 	if(!spec.fragMain.empty()) {
 		program->addShader(osgx::cachedShader(osg::Shader::FRAGMENT, osgx::resolveShaderLibs(spec.fragMain)));
 		program->addShader(osgx::cachedShader(osg::Shader::FRAGMENT, osgx::resolveShaderLibs(*fragEffects)));
@@ -2724,8 +2770,8 @@ osg::StateSet* Atlas::createDefaultStateSet(HookList hooks) const {
 	ss->setMode(GL_BLEND, osg::StateAttribute::ON);
 	// Premultiplied SrcOver, universally: every draw call (masked or not) writes premultiplied
 	// color out of main() now, so there is exactly one blend func for the whole pipeline. See
-	// main()'s tail for where the conversion from osgSlug_Fragment's straight-alpha return value
-	// actually happens.
+	// main()'s tail for where the conversion from osgSlug_FragmentHook's straight-alpha return
+	// value actually happens.
 	ss->setAttributeAndModes(new osg::BlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA));
 	ss->setMode(GL_DEPTH_TEST, osg::StateAttribute::OFF);
 	ss->setRenderingHint(osg::StateSet::TRANSPARENT_BIN);

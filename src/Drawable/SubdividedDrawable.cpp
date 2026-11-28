@@ -37,7 +37,7 @@ void SubdividedDrawable::compile() {
 	// single per-layer axisX/axisY frame (below) can't be exact everywhere - the true tangent
 	// direction/rate varies with (u,v). In that case we compute a REAL per-vertex tangent frame
 	// instead and switch to a program that reads it from per-vertex attributes rather than the
-	// per-layer SSBO. See project_subdivided_curved_axes_bug (memory) for the bug this fixes.
+	// per-layer SSBO.
 	const bool curved = static_cast<bool>(_positionCallback);
 
 	// Both branches must forward _hooks: this call REPLACES whatever program the drawable would
@@ -198,8 +198,7 @@ void SubdividedDrawable::compile() {
 			// gets a REAL per-vertex tangent frame instead (axisXArr/axisYArr above, read via the
 			// OSGSLUG_AXIS_PER_VERTEX program from createSubdividedProgram()), so these two
 			// per-layer entries are dead weight in that case, kept only to hold the LayerData
-			// struct's stride. See project_subdivided_curved_axes_bug (memory) for the bug this
-			// replaced: a single global flat-XY frame was silently wrong for any curved posFn,
+			// struct's stride. A single global flat-XY frame is wrong for any curved posFn,
 			// worst at high-curvature regions (a UV wrap seam, a sphere's poles).
 			layerBuf->push_back({1_cv, 0_cv, 0_cv, layer.scale});
 			layerBuf->push_back({0_cv, 1_cv, 0_cv, layer.scale});

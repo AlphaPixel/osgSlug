@@ -260,7 +260,7 @@ static const std::string FRAG_SHADER = R"(
 
 #pragma osgSlug fragment
 
-vec4 osgSlug_Fragment(osgSlug_FragmentData data) {
+vec4 osgSlug_FragmentHook(osgSlug_FragmentHookData data) {
 	if(data.effectId == 1) {
 		// Checkerboard: two-tone grid in em-space.
 		const float SCALE = 300.0;

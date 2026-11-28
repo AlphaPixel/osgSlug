@@ -19,7 +19,7 @@
 # osg_SimulationTime) is a natural Phase 2, not attempted here.
 #
 # The depth drift below IS pure GPU, though, and is the reason this example exists in its current
-# form: PathDrawable now speaks the same osgSlug_Vertex() hook contract ShapeDrawable does (see
+# form: PathDrawable now speaks the same osgSlug_VertexHook() hook contract ShapeDrawable does (see
 # DEPTH_DRIFT_HOOK), so "make the particles fly toward the camera" is a few lines of GLSL against
 # a shared contract instead of a bespoke uniform pair bolted onto the class.
 
@@ -47,7 +47,7 @@ GLYPH_COLOR = osg.Vec4(1.0, 0.65, 0.15, 1.0) # amber - Stamp mode has one color 
 # make_trackball), so this tilts the flat fountain into a cone opening toward the viewer.
 DEPTH_DRIFT = 0.55
 
-# Vertex hook - the SAME osgSlug_Vertex() contract pyosgslug-zora.py's VERT_EFFECTS uses against
+# Vertex hook - the SAME osgSlug_VertexHook() contract pyosgslug-zora.py's VERT_EFFECTS uses against
 # a ShapeDrawable. Nothing about it is PathDrawable-specific except what it chooses to read.
 #
 # Two things worth noticing:
@@ -68,8 +68,8 @@ DEPTH_DRIFT_HOOK = """
 
 #pragma osgSlug vertex
 
-osgSlug_VertexResult osgSlug_Vertex(osgSlug_VertexData data) {
-	osgSlug_VertexResult r = osgSlug_VertexDefault(data);
+osgSlug_VertexHookResult osgSlug_VertexHook(osgSlug_VertexHookData data) {
+	osgSlug_VertexHookResult r = osgSlug_VertexDefault(data);
 
 	float flown = length(data.pos.xy);
 	float phase = fract(sin(float(gl_InstanceID) * 12.9898) * 43758.5453);

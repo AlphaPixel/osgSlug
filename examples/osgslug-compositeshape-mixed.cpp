@@ -12,7 +12,7 @@ static const std::string VERT_SHADER = R"(
 
 #pragma osgSlug vertex
 
-osgSlug_VertexResult osgSlug_Vertex(osgSlug_VertexData data) {
+osgSlug_VertexHookResult osgSlug_VertexHook(osgSlug_VertexHookData data) {
 	if(data.effectId >= 1 && data.effectId <= 6) {
 		// effectId encodes the per-stalk phase via a lookup; effectParam carries the
 		// stalk's world-space root Y so branches anchor to the same cantilever origin.

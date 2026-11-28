@@ -14,7 +14,7 @@ static const std::string VERT_SHADER = R"(
 
 #pragma osgSlug vertex
 
-osgSlug_VertexResult osgSlug_Vertex(osgSlug_VertexData data) {
+osgSlug_VertexHookResult osgSlug_VertexHook(osgSlug_VertexHookData data) {
 	if(data.effectId == 1) {
 		// effectParam (effectData.w) carries the per-bar index set via setLayerEffectParam().
 		// The actual bar width is constant: roundedRect(0.1, 0.1, 0.8, ...) * scale=1. (Quads
