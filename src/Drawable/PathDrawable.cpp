@@ -111,6 +111,7 @@ static const std::string PATH_COMMON = R"GLSL(
 		d.bleed = 0.0; // no layer.bleed; Sluggit pushes its pixel margin after the hook, Stamp bakes PATH_EXPAND
 		d.axisX = axisX;
 		d.axisY = axisY;
+		d.layerIndex = -1; // no layers
 
 		return d;
 	}

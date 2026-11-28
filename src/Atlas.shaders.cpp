@@ -84,6 +84,9 @@ struct osgSlug_VertexHookData {
 	float bleed; // layer.bleed: em-space CONTENT margin (glow/shadow room), NOT an AA knob
 	vec4 axisX; // xyz = model-space direction of +1 em along the quad's X axis, w = worldPerEm
 	vec4 axisY; // xyz = model-space direction of +1 em along the quad's Y axis, w = worldPerEm
+	// 0-based index of this layer in its drawable (layers[i] in GLSL, sd.layers[i] in Python), for
+	// indexing a hook's own per-layer data; -1 for drawables without layers (PathDrawable).
+	int layerIndex;
 };
 
 // What the osgSlug_VertexHook returns. A rigid hook fills this via osgSlug_VertexDefault()
@@ -231,6 +234,9 @@ struct osgSlug_FragmentHookData {
 	// only osgSlug_FragmentExtHook can see, since it also runs for uncovered fragments.
 	float strokeDistance;
 	float strokeRadius;
+	// 0-based index of this layer in its drawable (layers[i] in GLSL, sd.layers[i] in Python), for
+	// indexing a hook's own per-layer data; -1 for drawables without layers (PathDrawable).
+	int layerIndex;
 };
 
 // All per-fragment data the osgSlug_FragmentExtHook pre-discard hook receives.
@@ -252,6 +258,9 @@ struct osgSlug_FragmentExtHookData {
 	// only osgSlug_FragmentExtHook can see, since it also runs for uncovered fragments.
 	float strokeDistance;
 	float strokeRadius;
+	// 0-based index of this layer in its drawable (layers[i] in GLSL, sd.layers[i] in Python), for
+	// indexing a hook's own per-layer data; -1 for drawables without layers (PathDrawable).
+	int layerIndex;
 };
 
 // Effect texture. Bind any osg::Texture2D to the osgSlug::effect unit in the StateSet.
@@ -1158,6 +1167,7 @@ void main() {
 	vData.effectParam = ld.effectData.w;
 	vData.time = osg_SimulationTime;
 	vData.bleed = ld.transformData.z;
+	vData.layerIndex = layerIdx;
 
 #ifdef OSGSLUG_AXIS_PER_VERTEX
 	vData.axisX = a_axisX;
@@ -1267,6 +1277,7 @@ void main() {
 	vData.origin = sd.originData.xy;
 	vData.effectParam = ld.effectData.w;
 	vData.time = osg_SimulationTime;
+	vData.layerIndex = layerIdx;
 	// TODO(expand-removal): decals still bake their AA margin on the CPU (DecalDrawable.cpp's
 	// DECAL_EXPAND) rather than using the GPU-live margin push, so hooks get a neutral frame
 	// here and main() applies no push. Adapt like SHADER_VERT when decals get the full
@@ -1837,6 +1848,7 @@ void main() {
 	fData.sdfDistance = sdfDistance;
 	fData.strokeDistance = strokeDistance;
 	fData.strokeRadius = fx.strokeRadius;
+	fData.layerIndex = int(geom.layerIndex + 0.5) - 1;
 	fData.effectParam = fx.effectParam;
 	fData.emsPerPixel = emsPerPixel;
 
@@ -1876,6 +1888,7 @@ void main() {
 	feData.sdfDistance = sdfDistance;
 	feData.strokeDistance = strokeDistance;
 	feData.strokeRadius = fx.strokeRadius;
+	feData.layerIndex = fData.layerIndex;
 	feData.sdfRange = osgSlug_SDF_TileRange(fx.sdfTile);
 	feData.emCoord = geom.emCoord;
 	feData.uv = geom.uv;

@@ -4,7 +4,7 @@
 # Python counterpart to examples/tmp/osgslug-tmp.liticons.cpp. The top row is real osgx
 # Polyhedron geometry; the bottom row is made of flat slughorn faces. Both sample one PBR/IBL
 # environment. The icon row's key experiment is its per-LAYER normal table: no extra geometry,
-# just iconFaceNormals[int(geom.layerIndex) - 1] in an osgSlug FragmentHook.
+# just iconFaceNormals[data.layerIndex] in an osgSlug FragmentHook.
 #
 # By default the icons are drawn as seen from VIEW_DIR but lit with the unrotated face normals, so
 # the rows are not a like-for-like lighting comparison. --compare rotates the meshes and the icon
@@ -111,8 +111,7 @@ uniform float metallic;
 uniform vec3 iconFaceNormals[{MAX_ICON_LAYERS}];
 
 vec4 osgSlug_FragmentHook(osgSlug_FragmentHookData data) {{
-	int layerIdx = int(geom.layerIndex + 0.5) - 1;
-	vec3 localN = iconFaceNormals[clamp(layerIdx, 0, {MAX_ICON_LAYERS - 1})];
+	vec3 localN = iconFaceNormals[clamp(data.layerIndex, 0, {MAX_ICON_LAYERS - 1})];
 	mat4 modelMatrix = osg_ViewMatrixInverse * osg_ModelViewMatrix;
 	vec3 N = normalize(mat3(modelMatrix) * localN);
 	vec3 worldPos = (modelMatrix * vec4(data.emCoord, 0.0, 1.0)).xyz;
