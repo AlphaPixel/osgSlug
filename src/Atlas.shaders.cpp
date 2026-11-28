@@ -224,6 +224,13 @@ struct osgSlug_FragmentHookData {
 	// it with an analytic value via osgSlug_FragmentEmCoordHook), and a hook's own fwidth() call
 	// would silently bypass that override.
 	vec2 emsPerPixel;
+	// Centerline strokes only: the em distance from this fragment to the stroke's centerline, and
+	// the stroke's radius (it covers strokeDistance <= strokeRadius), so strokeDistance /
+	// strokeRadius runs 0 (centerline) to 1 (edge). -1.0 / 0.0 for every other shape. Exact out
+	// to about a pixel past the radius; beyond that it may be 1e30 (nothing within reach), which
+	// only osgSlug_FragmentExtHook can see, since it also runs for uncovered fragments.
+	float strokeDistance;
+	float strokeRadius;
 };
 
 // All per-fragment data the osgSlug_FragmentExtHook pre-discard hook receives.
@@ -238,6 +245,13 @@ struct osgSlug_FragmentExtHookData {
 	float effectParam; // per-layer float (set via setLayerEffectParam)
 	float time; // osg_SimulationTime
 	vec2 emsPerPixel; // fwidth(emCoord) - em-space per screen pixel
+	// Centerline strokes only: the em distance from this fragment to the stroke's centerline, and
+	// the stroke's radius (it covers strokeDistance <= strokeRadius), so strokeDistance /
+	// strokeRadius runs 0 (centerline) to 1 (edge). -1.0 / 0.0 for every other shape. Exact out
+	// to about a pixel past the radius; beyond that it may be 1e30 (nothing within reach), which
+	// only osgSlug_FragmentExtHook can see, since it also runs for uncovered fragments.
+	float strokeDistance;
+	float strokeRadius;
 };
 
 // Effect texture. Bind any osg::Texture2D to the osgSlug::effect unit in the StateSet.
@@ -800,10 +814,14 @@ float slug_DistanceToCurve(vec2 p1, vec2 p2, vec2 p3) {
 // The ramp reaches half a pixel past radius but the band padding is only radius, so every band of
 // the walked axis within half a pixel of the point is walked; a curve seen twice cannot change
 // the minimum.
+//
+// out distance: the em distance to the nearest centerline curve (the minimum above), or 1e30 when
+// no curve was within reach (such a fragment's coverage is 0).
 float slug_RenderStroke(
 	slug_Shape shape,
 	slug_Fragment frag,
 	float radius,
+	out float distance,
 	out int totalIterations
 ) {
 	vec2 emsPerPixel = abs(frag.emJacobian[0]) + abs(frag.emJacobian[1]);
@@ -859,6 +877,7 @@ float slug_RenderStroke(
 	}
 
 	totalIterations = iters;
+	distance = d;
 
 	return clamp((radius - d) / emPerPixel + 0.5, 0.0, 1.0);
 }
@@ -998,9 +1017,12 @@ float osgSlug_PatternFill(int index, vec2 em, vec2 emsPerPixel, out int iteratio
 //
 // out maskFill: the same mask-coverage value main() folds into its final alpha later - callers
 // that don't need it (a pick fragment shader) can still just declare a throwaway local for it.
+// out strokeDistance: slug_RenderStroke()'s distance for a centerline stroke, -1.0 otherwise.
 // out iterations: slug_Render's own iteration count, needed only for main()'s heatmap debug
 // modes - a pick fragment shader can likewise ignore it via a throwaway local.
-float osgSlug_CoverageFill(out float maskFill, out int iterations) {
+float osgSlug_CoverageFill(out float maskFill, out float strokeDistance, out int iterations) {
+	strokeDistance = -1.0;
+
 	vec2 emsPerPixel = fwidth(geom.emCoord);
 	vec2 emDx = dFdx(geom.emCoord);
 	vec2 emDy = dFdy(geom.emCoord);
@@ -1036,7 +1058,7 @@ float osgSlug_CoverageFill(out float maskFill, out int iterations) {
 
 	// The shape's kind picks the method: a stroke radius means its curves are a centerline.
 	float fill = fx.strokeRadius > 0.0
-		? slug_RenderStroke(shape, frag, fx.strokeRadius, iterations)
+		? slug_RenderStroke(shape, frag, fx.strokeRadius, strokeDistance, iterations)
 		: osgSlug_textMode
 			? slug_RenderText(shape, frag, iterations)
 			: slug_Render(shape, frag, iterations)
@@ -1744,8 +1766,9 @@ void main() {
 	// same `fill` main() used to compute inline here. Factored out so a pick fragment shader can
 	// call the identical function instead of re-deriving Slug's own analytic coverage test.
 	float osgSlug_maskFill;
+	float strokeDistance;
 	int iterations;
-	float fill = osgSlug_CoverageFill(osgSlug_maskFill, iterations);
+	float fill = osgSlug_CoverageFill(osgSlug_maskFill, strokeDistance, iterations);
 
 	// Edge-only coverage adjustment for text: stem darkening and gamma correction.
 	if (osgSlug_textMode && fill > 0.0 && fill < 1.0) {
@@ -1812,6 +1835,8 @@ void main() {
 	fData.effectId = fx.effectId;
 	fData.time = osg_SimulationTime;
 	fData.sdfDistance = sdfDistance;
+	fData.strokeDistance = strokeDistance;
+	fData.strokeRadius = fx.strokeRadius;
 	fData.effectParam = fx.effectParam;
 	fData.emsPerPixel = emsPerPixel;
 
@@ -1849,6 +1874,8 @@ void main() {
 
 	feData.fill = fill;
 	feData.sdfDistance = sdfDistance;
+	feData.strokeDistance = strokeDistance;
+	feData.strokeRadius = fx.strokeRadius;
 	feData.sdfRange = osgSlug_SDF_TileRange(fx.sdfTile);
 	feData.emCoord = geom.emCoord;
 	feData.uv = geom.uv;
@@ -2008,8 +2035,9 @@ void main() {
 	if(pickID == 0u) discard;
 
 	float maskFill;
+	float strokeDistance;
 	int iterations;
-	float fill = osgSlug_CoverageFill(maskFill, iterations);
+	float fill = osgSlug_CoverageFill(maskFill, strokeDistance, iterations);
 
 	if(fill < 0.001) discard;
 
