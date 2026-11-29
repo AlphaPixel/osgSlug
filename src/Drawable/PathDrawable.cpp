@@ -1228,7 +1228,7 @@ void PathDrawable::compile() {
 
 	setCullCallback(nullptr);
 
-	// Sluggit with no shape key renders the built-in unit square: coverage_lib's
+	// Sluggit with no shape key renders the built-in unit square: slug_lib's
 	// slug_RenderUnitSquare() (OSGSLUG_UNIT_SQUARE), with no atlas shape or texture fetches.
 	const bool unitSquare = _mode == PathMode::Sluggit && _shapeKey == slughorn::Key();
 

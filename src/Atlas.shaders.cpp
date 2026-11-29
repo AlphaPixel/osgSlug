@@ -311,28 +311,8 @@ layout(std140, binding = @osgSlug::mask@) uniform osgSlug_MaskBlock {
 	osgSlug_MaskData osgSlug_mask;
 };
 
-// ------------------------------------------------------------------------------------------------
-// slug_Shape / slug_Fragment
-//
-// The inputs every slug_Render*() call shares, split by lifetime: slug_Shape is where a shape
-// lives in the atlas (constant across a layer's quad), slug_Fragment is one sample of it (varies
-// per fragment, and per sub-sample in slug_RenderText()). They live in this body-free section, not
-// in coverage_lib with the functions, so a hook that forward-declares a slug_Render*() function can
-// name them. Mirrors slughorn::render's Sampler::shape and Sampler::_Fragment (render.hpp).
-// ------------------------------------------------------------------------------------------------
-struct slug_Shape {
-	vec4 bandTransform; // em -> band coordinate: xy = scale, zw = offset
-	ivec2 glyphLoc; // band-texture texel of the shape's header
-	ivec2 bandMax; // highest band index per axis
-};
-
-// emJacobian: the em-space change for a one pixel step along screen x (column 0) and screen y
-// (column 1), i.e. mat2(dFdx(em), dFdy(em)); a caller with only per-axis rates passes
-// slug_EmJacobian(emsPerPixel).
-struct slug_Fragment {
-	vec2 renderCoord; // em-space sample point
-	mat2 emJacobian;
-};
+// slug_Shape / slug_Fragment and the slug_ function prototypes (body-free).
+#pragma osgSlug slug
 )";
 
 // #pragma osgSlug fragment_lib - opt-in extra helper prototypes, matching vertex_lib/mask_lib/
@@ -393,24 +373,54 @@ vec3 osgSlug_SDF_BevelNormal(
 );
 )";
 
-// slug_Render/slug_RenderText (Lengyel's Slug band/curve-texture analytic coverage algorithm) and
-// osgSlug_CoverageFill(), which wraps them with the exact early-mask-discard-then-fill sequence
-// main() (SHADER_FRAG) itself uses. Always linked into SHADER_FRAG via #pragma osgSlug
-// coverage_lib (see its own pull-in comment there) - factored out into its own catalog entry, not
-// just left inline, so osgSlug's pick fragment shader can pull in the SAME functions and get
-// byte-identical coverage decisions instead of re-deriving Slug's own math a second time.
-// Prerequisites (the consuming shader must already have, BEFORE this pragma): #pragma osgSlug
-// fragment_emcoord (geom/fx blocks + osgSlug_MaskHookData), `uniform float
-// osg_SimulationTime;`, `uniform bool osgSlug_textMode;`.
-const std::string Atlas::SHADER_LIB_COVERAGE = R"(
+// #pragma osgSlug slug - the slug_ core's declarations: slug_Shape / slug_Fragment and prototypes
+// of the public slug_ functions. Body-free, so any shader object may pull it in (every hook gets
+// it through fragment_emcoord); the bodies are slug_lib's.
+const std::string Atlas::SHADER_SLUG = R"(
+// ------------------------------------------------------------------------------------------------
+// slug_Shape / slug_Fragment
+//
+// The inputs every slug_Render*() call shares, split by lifetime: slug_Shape is where a shape
+// lives in the atlas (constant across a layer's quad), slug_Fragment is one sample of it (varies
+// per fragment, and per sub-sample in slug_RenderText()). Mirrors slughorn::render's
+// Sampler::shape and Sampler::_Fragment (render.hpp).
+// ------------------------------------------------------------------------------------------------
+struct slug_Shape {
+	vec4 bandTransform; // em -> band coordinate: xy = scale, zw = offset
+	ivec2 glyphLoc; // band-texture texel of the shape's header
+	ivec2 bandMax; // highest band index per axis
+};
 
-// Forward declarations only (safe to repeat across shader objects linked into one Program,
-// unlike function bodies) - this lib's own osgSlug_CoverageFill() below needs them regardless of
-// whether the consuming shader happens to also declare/use them itself (SHADER_FRAG does, later,
-// for its own osgSlug_FragmentHook/FragmentExtHook calls; osgSlug's pick fragment shader doesn't
-// need either directly, only through here).
-float osgSlug_MaskHook(osgSlug_MaskHookData data);
-vec2 osgSlug_FragmentEmCoordHook(vec2 emCoord, inout vec2 emsPerPixel, int effectId, float time);
+// emJacobian: the em-space change for a one pixel step along screen x (column 0) and screen y
+// (column 1), i.e. mat2(dFdx(em), dFdy(em)); a caller with only per-axis rates passes
+// slug_EmJacobian(emsPerPixel).
+struct slug_Fragment {
+	vec2 renderCoord; // em-space sample point
+	mat2 emJacobian;
+};
+
+mat2 slug_EmJacobian(vec2 emsPerPixel);
+float slug_Render(slug_Shape shape, slug_Fragment frag, out int totalIterations);
+float slug_RenderText(slug_Shape shape, slug_Fragment frag, out int totalIterations);
+float slug_RenderStroke(
+	slug_Shape shape,
+	slug_Fragment frag,
+	float radius,
+	out float distance,
+	out int totalIterations
+);
+float slug_DistanceToCurve(vec2 p1, vec2 p2, vec2 p3);
+)";
+
+// #pragma osgSlug slug_lib - the slug_ core: Lengyel's Slug band/curve-texture analytic coverage
+// (slug_Render, slug_RenderText), centerline-stroke distance (slug_RenderStroke,
+// slug_DistanceToCurve) and their helpers. Pulls in slug. Reads none of osgSlug's interface
+// blocks or hooks: a shader needs only the atlas textures (osgSlug::atlas.curve/band slots) and
+// osgSlug_texWidth bound, so shaders outside osgSlug's drawables can pull it in too. Contains
+// function bodies, so at most one shader object per Program may pull it in (osgSlug's own
+// fragment shaders get it through coverage_lib).
+const std::string Atlas::SHADER_LIB_SLUG = R"(
+#pragma osgSlug slug
 
 uniform sampler2D osgSlug_curveTexture;
 uniform usampler2D osgSlug_bandTexture;
@@ -960,6 +970,28 @@ float slug_RenderUnitSquare(vec2 renderCoord, vec2 pixelsPerEm, out int totalIte
 	return slug_CalcCoverage(cov.x * hasX, cov.y * hasY, wgt.x * hasX, wgt.y * hasY);
 }
 #endif
+)";
+
+// osgSlug_CoverageFill(), which wraps the slug_ core (slug_lib, pulled in here) with the exact
+// early-mask-discard-then-fill sequence main() (SHADER_FRAG) itself uses, plus fill patterns
+// (osgSlug_PatternFill). Always linked into SHADER_FRAG via #pragma osgSlug coverage_lib (see its
+// own pull-in comment there) - factored out into its own catalog entry, not just left inline, so
+// osgSlug's pick fragment shader can pull in the SAME functions and get byte-identical coverage
+// decisions instead of re-deriving Slug's own math a second time.
+// Prerequisites (the consuming shader must already have, BEFORE this pragma): #pragma osgSlug
+// fragment_emcoord (geom/fx blocks + osgSlug_MaskHookData), `uniform float
+// osg_SimulationTime;`, `uniform bool osgSlug_textMode;`.
+const std::string Atlas::SHADER_LIB_COVERAGE = R"(
+
+// Forward declarations only (safe to repeat across shader objects linked into one Program,
+// unlike function bodies) - this lib's own osgSlug_CoverageFill() below needs them regardless of
+// whether the consuming shader happens to also declare/use them itself (SHADER_FRAG does, later,
+// for its own osgSlug_FragmentHook/FragmentExtHook calls; osgSlug's pick fragment shader doesn't
+// need either directly, only through here).
+float osgSlug_MaskHook(osgSlug_MaskHookData data);
+vec2 osgSlug_FragmentEmCoordHook(vec2 emCoord, inout vec2 emsPerPixel, int effectId, float time);
+
+#pragma osgSlug slug_lib
 
 // Fill patterns (slughorn::PatternInfo), gated by OSGSLUG_WITH_PATTERNS (set by
 // Atlas::createDefaultStateSet() only when the Atlas has patterns, same as OSGSLUG_WITH_SDF).
@@ -1531,10 +1563,9 @@ vec4 osgSlug_Effect_GlowSDF(
 
 uniform float osg_SimulationTime;
 
-// osgSlug_curveTexture/osgSlug_bandTexture/osgSlug_texWidth and SLUG_INDIRECTION_SIZE moved into
-// coverage_lib (see the #pragma osgSlug coverage_lib pull-in below, where SHADER_LIB_COVERAGE's
-// own comment explains why) - the same declarations a pick fragment shader needs to reuse
-// osgSlug_CoverageFill() without also linking the rest of this file.
+// osgSlug_curveTexture/osgSlug_bandTexture/osgSlug_texWidth and SLUG_INDIRECTION_SIZE come from
+// slug_lib (through the #pragma osgSlug coverage_lib pull-in below) - the same declarations a pick
+// fragment shader, or a shader outside osgSlug's drawables, needs to evaluate atlas shapes.
 uniform sampler2D osgSlug_gradientTexture;
 uniform int osgSlug_gradientCount;
 uniform int osgSlug_debugMode;
@@ -1561,10 +1592,11 @@ layout(location = 0, index = 0) out vec4 color;
 // Fb(c*a) != c*Fb(a) + (1-c) derivation). .rgb is unused filler.
 layout(location = 0, index = 1) out vec4 osgSlug_blendFactor;
 
-// Provides osgSlug_curveTexture/osgSlug_bandTexture/osgSlug_texWidth, SLUG_INDIRECTION_SIZE, and
-// osgSlug_CoverageFill() (Slug's own analytic fill test, factored out so a pick fragment shader
-// can reuse it byte-for-byte - see SHADER_LIB_COVERAGE's own comment). Pulled in here, ahead of
-// the SDF helpers just below, which also need SLUG_INDIRECTION_SIZE.
+// Provides osgSlug_CoverageFill() (Slug's own analytic fill test, factored out so a pick fragment
+// shader can reuse it byte-for-byte - see SHADER_LIB_COVERAGE's own comment) and, through
+// slug_lib, the slug_ core with osgSlug_curveTexture/osgSlug_bandTexture/osgSlug_texWidth and
+// SLUG_INDIRECTION_SIZE. Pulled in here, ahead of the SDF helpers just below, which also need
+// SLUG_INDIRECTION_SIZE.
 #pragma osgSlug coverage_lib
 
 // osgSlug_SDF_Sample/Gradient/BevelNormal (+ osgSlug_sdfTexture/sdfType, the sdfTiles SSBO, and
@@ -1575,9 +1607,9 @@ layout(location = 0, index = 1) out vec4 osgSlug_blendFactor;
 #pragma osgSlug sdf_lib
 
 // slug_CalcRootCode/slug_SolveHorizPoly/slug_SolveVertPoly/slug_CalcBandLoc/slug_CalcCurveLoc/
-// slug_CalcCoverage/slug_BandY/slug_BandX/slug_Render/slug_RenderText and osgSlug_CoverageFill()
-// (which calls slug_Render/slug_RenderText the same way main() below used to inline) now live in
-// SHADER_LIB_COVERAGE, pulled in via the #pragma osgSlug coverage_lib above.
+// slug_CalcCoverage/slug_BandY/slug_BandX/slug_Render/slug_RenderText/slug_RenderStroke live in
+// SHADER_LIB_SLUG and osgSlug_CoverageFill() (which calls them) in SHADER_LIB_COVERAGE, both
+// pulled in via the #pragma osgSlug coverage_lib above.
 
 // ------------------------------------------------------------------------------------------------
 // slug_Heatmap

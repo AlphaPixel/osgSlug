@@ -43,6 +43,8 @@ osgx::Library(arguments, options) {
 		{"fragment_emcoord", {}, Atlas::SHADER_FRAGMENT_EMCOORD},
 		{"fragment", {}, Atlas::SHADER_FRAGMENT},
 		{"fragment_lib", {}, Atlas::SHADER_LIB_FRAGMENT},
+		{"slug", {}, Atlas::SHADER_SLUG},
+		{"slug_lib", {}, Atlas::SHADER_LIB_SLUG},
 		{"coverage_lib", {}, Atlas::SHADER_LIB_COVERAGE},
 		{"scanline_lib", {}, Atlas::SHADER_LIB_SCANLINE},
 		{"mask_lib", {}, Atlas::SHADER_LIB_MASK},

@@ -101,13 +101,7 @@ def parse_args(description=None, argv=None):
 # a time, matching the C++ example helpers without imposing a full application framework.
 def configure_viewer(viewer, scene, args):
 	if args.profile:
-		# Match example::run(): profiling is meaningless when presentation stalls on vblank.
-		os.environ["__GL_SYNC_TO_VBLANK"] = "0"
-
-		gui = osgx.imgui.Widget(viewer)
-
-		gui.addProfilerSection(viewer)
-		gui.addTextureSection(viewer, scene)
+		enable_profiler(viewer, scene)
 
 	if args.trackball:
 		viewer.cameraManipulator = make_trackball(scene)
@@ -118,6 +112,19 @@ def configure_viewer(viewer, scene, args):
 		print("Manipulator: Ortho2DManipulator")
 
 	viewer.eventHandlers.append(ManipulatorToggleHandler(scene))
+
+# The osgx ImGui profiler and texture-inspection widget (--profile). Call before the viewer's first
+# frame: the vblank override only takes effect when the context is created.
+def enable_profiler(viewer, scene):
+	# Match example::run(): profiling is meaningless when presentation stalls on vblank.
+	os.environ["__GL_SYNC_TO_VBLANK"] = "0"
+
+	gui = osgx.imgui.Widget(viewer)
+
+	gui.addProfilerSection(viewer)
+	gui.addTextureSection(viewer, scene)
+
+	return gui
 
 # Y-up, XY-plane version of makeTrackball() in osgslug-example.hpp. Plain
 # osgGA.TrackballManipulator() assumes Z-up content and frames anything authored in slughorn's

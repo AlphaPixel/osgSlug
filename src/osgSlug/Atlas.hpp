@@ -151,7 +151,7 @@ public:
 	// a duplicate-definition link error, since every hook links alongside one of these two units.
 	static const std::string SHADER_VERTEX_MAIN;
 	// #pragma osgSlug fragment_emcoord - struct/interface content ONLY (osgSlug_FragmentHookData,
-	// slug_Shape/slug_Fragment, geom/fx blocks, the mask UBO, etc.), named after the one function
+	// geom/fx blocks, the mask UBO, slug (pulled in), etc.), named after the one function
 	// this pragma leaves for YOU to define: osgSlug_FragmentEmCoordHook. MUST stay body-free -
 	// SHADER_FRAG, both SHADER_MASK_FRAGMENT_HOOK* units, and SHADER_NOOP_FRAGMENT_EXT_HOOK (and
 	// any custom FragmentExtHook/MaskHook) all pull this and get linked alongside whichever
@@ -180,12 +180,21 @@ public:
 	static const std::string SHADER_LIB_FRAGMENT;
 	static const std::string SHADER_LIB_SCANLINE; // evaluate_bezier + intersect_monotonic + scanline_sweep
 	static const std::string SHADER_LIB_MASK; // osgx_SDF_* (osgx/SDF.hpp) + osgSlug_Mask_* impls; opt-in via #pragma osgSlug mask_lib
-	// slug_Render/slug_RenderText/slug_RenderStroke + their band/curve-texture helpers (their
-	// slug_Shape/slug_Fragment inputs come from fragment_emcoord), and osgSlug_CoverageFill()
-	// (Slug's own analytic fill test, including the early mask-hook discard) - always linked via
-	// #pragma osgSlug coverage_lib in SHADER_FRAG, and reused verbatim by osgSlug's pick fragment
-	// shader so the two can never compute a different answer for the same fragment. See
-	// SHADER_FRAG's own #pragma osgSlug coverage_lib pull-in comment.
+	// #pragma osgSlug slug - slug_Shape/slug_Fragment + prototypes of the public slug_ functions
+	// (slug_Render/RenderText/RenderStroke/DistanceToCurve/EmJacobian). Body-free, so safe in any
+	// shader object; fragment_emcoord pulls it in, so every hook has it.
+	static const std::string SHADER_SLUG;
+	// #pragma osgSlug slug_lib - the slug_ core's bodies: Slug analytic coverage, centerline-stroke
+	// distance, and their band/curve-texture helpers. Pulls in slug. Independent of osgSlug's
+	// interface blocks and hooks (needs only the curve/band textures and osgSlug_texWidth), so a
+	// shader outside osgSlug's drawables can evaluate atlas shapes directly. Contains bodies: at
+	// most one shader object per Program may pull it in.
+	static const std::string SHADER_LIB_SLUG;
+	// osgSlug_CoverageFill() (Slug's own analytic fill test, including the early mask-hook discard)
+	// and osgSlug_PatternFill(), over slug_lib (pulled in) - always linked via #pragma osgSlug
+	// coverage_lib in SHADER_FRAG, and reused verbatim by osgSlug's pick fragment shader so the
+	// two can never compute a different answer for the same fragment. See SHADER_FRAG's own
+	// #pragma osgSlug coverage_lib pull-in comment.
 	static const std::string SHADER_LIB_COVERAGE;
 	// osgSlug_SDF_Sample/Gradient/BevelNormal, osgSlug's "em coord" API over a baked tile - see
 	// SHADER_LIB_FRAGMENT's prototypes for the per-function contract. Also owns
