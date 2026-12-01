@@ -14,6 +14,10 @@
 
 namespace osgSlug {
 
+// Registers PathDrawable's vertex shader pieces (path_common, path_em_scale, path_miter_geom) in
+// the osgSlug shader-lib catalog. Called by osgSlug::Library's constructor.
+void registerPathShaderLibs();
+
 // Sets each osgSlug sampler uniform to the unit of the osgx::Bindings slot it reads (see
 // SHADER_FRAGMENT_EMCOORD's osgSlug_effectTexture comment for why these aren't layout(binding)).
 inline void addSamplerUniforms(osg::StateSet* ss) {

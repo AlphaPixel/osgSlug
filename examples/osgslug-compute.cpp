@@ -57,29 +57,13 @@ vec4 osgSlug_FragmentHook(osgSlug_FragmentHookData data) {
 }
 )";
 
-// TODO: We should be able to SOMEHOW get the `osgSlug::Atlas::SHADER_TYPES` GLSL blurb into this
-// inline shader source as well; perhaps we could setup format flags or some kind of helper methods?
 static const char* COMPUTE_SHADER = R"(
 #version 430 core
 layout(local_size_x = 1) in;
 
-// MUST stay member-identical to osgSlug::Atlas::SHADER_TYPES' osgSlug_LayerData - the compute
-// program is linked separately, so a mismatch here doesn't fail the link, it just silently
-// computes the WRONG per-layer stride and writes into the wrong slot. (This had in fact
-// already happened once: this struct was missing transformData.)
-struct LayerData {
-	vec4 color;
-	vec4 gradientMeta;
-	vec4 gradientTransform;
-	vec4 effectData;
-	vec4 transformData;
-	vec4 axisX;
-	vec4 axisY;
-};
-
-layout(std430, binding = @osgSlug::layers@) buffer LayerBuffer {
-	LayerData layers[];
-};
+// The same osgSlug_LayerData/LayerBuffer declaration the drawables use (writable), so the
+// compute pass can never disagree with them about the per-layer stride.
+#pragma osgSlug layer_types
 
 uniform float osg_SimulationTime;
 

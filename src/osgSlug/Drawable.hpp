@@ -119,14 +119,12 @@ public:
 	// Shader hook overrides for THIS drawable's program, consumed by compile().
 	//
 	// This lives on the base rather than being expressed as a caller-built StateSet because
-	// program SELECTION belongs to the drawable, not the caller: SubdividedDrawable picks between
-	// the standard and per-vertex-axis programs based on whether a position callback is set, and
-	// PathDrawable picks between four vertex mains based on its PathMode. A caller who hand-built
-	// a Program-only StateSet and attached it to either one had it silently overwritten by
-	// compile(), which is exactly why createDecalProgram()/createSubdividedProgram()'s own
-	// HookList parameters sat unreachable from outside for so long (and why Atlas::createHookStateSet(),
-	// the free function that encouraged that pattern, no longer exists). Say WHICH hooks you want
-	// and let the drawable link them into whichever program it actually needs.
+	// program SELECTION belongs to the drawable, not the caller: SubdividedDrawable switches to the
+	// per-vertex-axis variant (the OSGSLUG_AXIS_PER_VERTEX StateSet define) when a position
+	// callback is set, and PathDrawable picks between four vertex mains based on its PathMode. A
+	// Program-only StateSet a caller attached to either one would be overwritten by compile(). Say
+	// WHICH hooks you want and let the drawable link them into whichever program it actually
+	// needs.
 	//
 	// Set before compile(); changing it afterward requires a recompile.
 	// Virtual so a drawable whose compile() is safely re-runnable (PathDrawable) can recompile

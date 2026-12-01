@@ -1,6 +1,8 @@
 #include "osgSlug/Library.hpp"
 #include "osgSlug/Atlas.hpp"
 
+#include "Drawable/Util.hpp"
+
 namespace osgSlug {
 
 // The osgx::Library base constructor has already registered osgx's catalogs (pbr, light, ibl,
@@ -37,6 +39,8 @@ osgx::Library(arguments, options) {
 	// pulled only by the two main vertex units (SHADER_VERT/SHADER_VERT_DECAL), never a hook. See
 	// Atlas.hpp's declaration comments for the full per-pragma safety reasoning.
 	const osgx::ShaderLib libs[] = {
+		{"atlas_types", {}, Atlas::SHADER_ATLAS_TYPES},
+		{"layer_types", {}, Atlas::SHADER_LAYER_TYPES},
 		{"vertex", {}, Atlas::SHADER_VERTEX},
 		{"vertex_lib", {}, Atlas::SHADER_LIB_VERTEX},
 		{"vertex_main", {}, Atlas::SHADER_VERTEX_MAIN},
@@ -52,6 +56,7 @@ osgx::Library(arguments, options) {
 	};
 
 	osgx::registerShaderLibs("osgSlug", libs);
+	registerPathShaderLibs();
 }
 
 Library initialize(osg::ArgumentParser& arguments, const osgx::LibraryOptions& options) {

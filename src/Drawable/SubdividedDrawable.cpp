@@ -40,17 +40,16 @@ void SubdividedDrawable::compile() {
 	// per-layer SSBO.
 	const bool curved = static_cast<bool>(_positionCallback);
 
-	// Both branches must forward _hooks: this call REPLACES whatever program the drawable would
-	// otherwise inherit or carry, so a hook not linked here is a hook silently lost.
-	if(curved) getOrCreateStateSet()->setAttributeAndModes(
-		atlas->createSubdividedProgram(_hooks),
-		osg::StateAttribute::ON
-	);
-
-	else if(!_hooks.empty()) getOrCreateStateSet()->setAttributeAndModes(
+	// The curved case is the same SHADER_VERT, switched by a StateSet define (OSG builds the
+	// variant), so the program itself is only replaced when there are hooks to link.
+	if(!_hooks.empty()) getOrCreateStateSet()->setAttributeAndModes(
 		Atlas::createDefaultProgram(_hooks),
 		osg::StateAttribute::ON
 	);
+
+	if(curved) getOrCreateStateSet()->setDefine("OSGSLUG_AXIS_PER_VERTEX");
+
+	else if(getStateSet()) getStateSet()->removeDefine("OSGSLUG_AXIS_PER_VERTEX");
 
 	const slug_t epsU = 0.5_cv / cv(_stepsU);
 	const slug_t epsV = 0.5_cv / cv(_stepsV);
@@ -196,7 +195,7 @@ void SubdividedDrawable::compile() {
 			// [5]/[6] quad frame for SHADER_VERT's live margin push (see ShapeDrawable::compile()).
 			// Only correct/used for the default planar posFn - a curved custom _positionCallback
 			// gets a REAL per-vertex tangent frame instead (axisXArr/axisYArr above, read via the
-			// OSGSLUG_AXIS_PER_VERTEX program from createSubdividedProgram()), so these two
+			// OSGSLUG_AXIS_PER_VERTEX variant of SHADER_VERT), so these two
 			// per-layer entries are dead weight in that case, kept only to hold the LayerData
 			// struct's stride. A single global flat-XY frame is wrong for any curved posFn,
 			// worst at high-curvature regions (a UV wrap seam, a sphere's poles).

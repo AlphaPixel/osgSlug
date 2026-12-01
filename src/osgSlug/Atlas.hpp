@@ -124,12 +124,14 @@ public:
 	// createDecalProgram()'s default MaskHook. Evaluates against data.uv (the decal quad's own
 	// [0,1] tangent-plane position) instead of data.emCoord + osgSlug_Mask_LayerOrigin() - a
 	// decal has no per-layer canvas origin to look up, and osgSlug_Mask_LayerOrigin() reads
-	// through a LayerBuffer redeclaration that assumes the standard 5-vec4 osgSlug_LayerData
-	// layout, which does not match DecalDrawable's own 7-vec4 osgSlug_DecalLayerData at the same
-	// SSBO binding. See SHADER_MASK_FRAGMENT_HOOK_DECAL's definition for the full reasoning.
+	// layer_types' LayerBuffer, whose standard osgSlug_LayerData layout does not match
+	// DecalDrawable's own osgSlug_DecalLayerData at the same SSBO binding. See SHADER_MASK_FRAGMENT_HOOK_DECAL's definition for the full reasoning.
 	static const std::string SHADER_MASK_FRAGMENT_HOOK_DECAL;
-	static const std::string SHADER_ATLAS_TYPES; // AtlasShapeData + the osgSlug::atlas.shapes SSBO only
-	static const std::string SHADER_TYPES; // SHADER_ATLAS_TYPES + LayerData + the osgSlug::layers SSBO
+	// #pragma osgSlug atlas_types - osgSlug_AtlasShapeData + the osgSlug::atlas.shapes SSBO.
+	static const std::string SHADER_ATLAS_TYPES;
+	// #pragma osgSlug layer_types - atlas_types + osgSlug_LayerData + the osgSlug::layers SSBO
+	// (writable, so compute passes can pull it in too).
+	static const std::string SHADER_LAYER_TYPES;
 	// #pragma osgSlug vertex - interface structs/blocks (osgSlug_VertexHookData/Result, geom/fx
 	// out-blocks) PLUS the osgSlug_VertexDefault prototype. Everyone pulls this - it's the whole
 	// contract a vertex hook needs to compile, no second pragma to remember. Body-free itself;
@@ -181,8 +183,8 @@ public:
 	static const std::string SHADER_LIB_SCANLINE; // evaluate_bezier + intersect_monotonic + scanline_sweep
 	static const std::string SHADER_LIB_MASK; // osgx_SDF_* (osgx/SDF.hpp) + osgSlug_Mask_* impls; opt-in via #pragma osgSlug mask_lib
 	// #pragma osgSlug slug - slug_Shape/slug_Fragment + prototypes of the public slug_ functions
-	// (slug_Render/RenderText/RenderStroke/DistanceToCurve/EmJacobian). Body-free, so safe in any
-	// shader object; fragment_emcoord pulls it in, so every hook has it.
+	// (slug_Render/RenderText/RenderStroke/ClosestOnCurve/DistanceToCurve/EmJacobian). Body-free, so
+	// safe in any shader object; fragment_emcoord pulls it in, so every hook has it.
 	static const std::string SHADER_SLUG;
 	// #pragma osgSlug slug_lib - the slug_ core's bodies: Slug analytic coverage, centerline-stroke
 	// distance, and their band/curve-texture helpers. Pulls in slug. Independent of osgSlug's
@@ -233,12 +235,6 @@ public:
 	struct ProgramSpec {
 		// The single shader unit defining main() for the vertex stage.
 		std::string vertMain = {};
-
-		// GLSL spliced in immediately after #version, into BOTH vertMain and the vertex hook unit.
-		// SHADER_TYPES for pipelines reading the per-layer SSBO, SHADER_ATLAS_TYPES for shape-only
-		// ones, a #define prefix on either, or empty for a pipeline that declares its own buffers
-		// (PathDrawable).
-		std::string types = {};
 
 		// The unit defining main() for the fragment stage, normally SHADER_FRAG. Empty links NO
 		// fragment stage at all: the caller adds its own private one to the returned Program, and
@@ -294,14 +290,6 @@ public:
 	// Set this on an DecalDrawable's StateSet to override the parent Geode's program.
 	// (DecalDrawable::compile() calls this automatically.)
 	osg::Program* createDecalProgram(HookList hooks={}) const;
-
-	// Returns a Program using the same SHADER_VERT as createDefaultStateSet(), but compiled with
-	// OSGSLUG_AXIS_PER_VERTEX defined: main() reads the em<->world tangent frame from per-vertex
-	// a_axisX/a_axisY attributes instead of the per-layer LayerBuffer SSBO. Needed by any
-	// SubdividedDrawable with a curved custom _positionCallback, where that frame genuinely
-	// varies over the surface and a single per-layer constant is wrong (see
-	// SubdividedDrawable::compile(), which calls this automatically when a callback is set).
-	osg::Program* createSubdividedProgram(HookList hooks={}) const;
 
 	static osg::ref_ptr<Atlas> fromAtlas(const slughorn::Atlas& src) {
 		osg::ref_ptr<Atlas> atlas = new osgSlug::Atlas();

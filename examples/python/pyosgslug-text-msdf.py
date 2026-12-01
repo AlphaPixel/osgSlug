@@ -10,7 +10,8 @@
 # (src/Atlas.shaders.cpp) are ordinary fragment_lib helpers any FragmentExtHook can call on a
 # normal ShapeDrawable - no separate program, no SSBO/StateSet plumbing to hand-roll. This file
 # only exercises that path. (The standalone-program approach is still a real gap for Python -
-# Atlas.getShapeBuffer()/SHADER_TYPES/ProgramSpec aren't bound yet - revisit separately if a use
+# Atlas.getShapeBuffer()/ProgramSpec aren't bound yet; the SSBO declarations are #pragma osgSlug
+# atlas_types/layer_types - revisit separately if a use
 # case needs bypassing Slug coverage entirely, e.g. very large glyph counts.)
 #
 # EFFECTS below is a name -> hook-source registry, grown one entry at a time as more

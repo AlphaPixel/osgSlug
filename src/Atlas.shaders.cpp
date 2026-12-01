@@ -9,32 +9,13 @@ OSGSLUG_DISABLE_WARNINGS
 
 OSGSLUG_ENABLE_WARNINGS
 
-namespace {
-
-// Prepend `types` immediately after the #version directive in `src`; both are resolved, since
-// `types` carries @slot@ tokens of its own.
-osg::Shader* makeVertShader(const std::string& src, const std::string& rawTypes) {
-	const std::string resolved = osgx::resolveShaderLibs(src);
-	const std::string types = osgx::resolveShaderLibs(rawTypes);
-	const auto vp = resolved.find("#version");
-	const auto nl = (vp != std::string::npos) ? resolved.find('\n', vp) : std::string::npos;
-
-	const std::string full = (nl != std::string::npos)
-		? resolved.substr(0, nl + 1) + types + resolved.substr(nl + 1)
-		: types + resolved
-	;
-
-	return osgx::cachedShader(osg::Shader::VERTEX, full);
-}
-
-}
-
 namespace osgSlug {
 
 // ================================================================================================
 // Shader string constants
 // ================================================================================================
 
+// #pragma osgSlug atlas_types - the Atlas's per-shape SSBO (osgSlug::atlas.shapes).
 const std::string Atlas::SHADER_ATLAS_TYPES = R"(
 struct osgSlug_AtlasShapeData {
 	vec4 bandTransform; // xy = bandScaleX/Y, zw = bandOffsetX/Y
@@ -47,7 +28,12 @@ layout(std430, binding = @osgSlug::atlas.shapes@) readonly buffer AtlasShapeBuff
 };
 )";
 
-const std::string Atlas::SHADER_TYPES = SHADER_ATLAS_TYPES + R"(
+// #pragma osgSlug layer_types - atlas_types plus the per-layer SSBO (osgSlug::layers). The one
+// declaration of osgSlug_LayerData: every shader object reading or writing layers[] (vertex
+// mains, the pick fragment, mask_lib, compute passes) pulls it in.
+const std::string Atlas::SHADER_LAYER_TYPES = R"(
+#pragma osgSlug atlas_types
+
 // Per-layer data: one entry per layer in each drawable, indexed by (a_position.w - 1).
 // Slot order: slughorn contract first (color, gradient), osgSlug machinery last (effectData).
 struct osgSlug_LayerData {
@@ -409,6 +395,15 @@ float slug_RenderStroke(
 	out float distance,
 	out int totalIterations
 );
+float slug_RenderStroke(
+	slug_Shape shape,
+	slug_Fragment frag,
+	float radius,
+	out float distance,
+	out vec2 toCurve,
+	out int totalIterations
+);
+vec2 slug_ClosestOnCurve(vec2 p1, vec2 p2, vec2 p3);
 float slug_DistanceToCurve(vec2 p1, vec2 p2, vec2 p3);
 )";
 
@@ -756,19 +751,20 @@ float slug_Render(slug_Shape shape, slug_Fragment frag, out int totalIterations)
 // (render.hpp).
 // ------------------------------------------------------------------------------------------------
 
-// Distance from the origin to B(t) = p1 + 2t * a + t^2 * c.
-float slug_DistanceAt(vec2 p1, vec2 a, vec2 c, float t) {
-	return length(p1 + t * (2.0 * a + t * c));
+// B(t) = p1 + 2t * a + t^2 * c, relative to the origin.
+vec2 slug_PointAt(vec2 p1, vec2 a, vec2 c, float t) {
+	return p1 + t * (2.0 * a + t * c);
 }
 
-// Distance from the origin to the quadratic p1, p2, p3 (points already relative to the pixel).
-// The nearest point solves B(t) . B'(t) = 0:
+// The point of the quadratic p1, p2, p3 (points already relative to the pixel) nearest the origin,
+// as a vector from the origin: its length is the distance, and its negation over that length is the
+// distance's gradient. The nearest point solves B(t) . B'(t) = 0:
 //
 //     (c . c) t^3 + 3 (a . c) t^2 + (2 (a . a) + p1 . c) t + p1 . a = 0
 //
 // with a = p2 - p1 and c = p1 - 2 * p2 + p3. Its real roots clamped to [0, 1], plus both
 // endpoints (round caps), are the candidates.
-float slug_DistanceToCurve(vec2 p1, vec2 p2, vec2 p3) {
+vec2 slug_ClosestOnCurve(vec2 p1, vec2 p2, vec2 p3) {
 	vec2 a = p2 - p1;
 	vec2 c = p1 - 2.0 * p2 + p3;
 	float cc = dot(c, c);
@@ -780,7 +776,7 @@ float slug_DistanceToCurve(vec2 p1, vec2 p2, vec2 p3) {
 		float len2 = dot(d, d);
 		float t = len2 > 0.0 ? clamp(-dot(p1, d) / len2, 0.0, 1.0) : 0.0;
 
-		return length(p1 + t * d);
+		return p1 + t * d;
 	}
 
 	// Monic cubic t^3 + ma t^2 + mb t + mk, then depressed with t = u - ma / 3: u^3 + p u + q = 0.
@@ -791,7 +787,10 @@ float slug_DistanceToCurve(vec2 p1, vec2 p2, vec2 p3) {
 	float q = 2.0 * ma * ma * ma / 27.0 - ma * mb / 3.0 + mk;
 	float shift = -ma / 3.0;
 	float disc = q * q / 4.0 + p * p * p / 27.0;
-	float best = min(slug_DistanceAt(p1, a, c, 0.0), slug_DistanceAt(p1, a, c, 1.0));
+	vec2 best = p1;
+	vec2 end = slug_PointAt(p1, a, c, 1.0);
+
+	if(dot(end, end) < dot(best, best)) best = end;
 
 	if(disc > 0.0) {
 		// One real root. The cube root takes the sign that adds like signs (no cancellation); the
@@ -800,8 +799,9 @@ float slug_DistanceToCurve(vec2 p1, vec2 p2, vec2 p3) {
 		float h = q >= 0.0 ? -q / 2.0 - s : -q / 2.0 + s;
 		float w = sign(h) * pow(abs(h), 1.0 / 3.0);
 		float u = w != 0.0 ? w - p / (3.0 * w) : 0.0;
+		vec2 b = slug_PointAt(p1, a, c, clamp(u + shift, 0.0, 1.0));
 
-		best = min(best, slug_DistanceAt(p1, a, c, clamp(u + shift, 0.0, 1.0)));
+		if(dot(b, b) < dot(best, best)) best = b;
 	}
 
 	else {
@@ -813,12 +813,18 @@ float slug_DistanceToCurve(vec2 p1, vec2 p2, vec2 p3) {
 
 		for(int i = 0; i < 3; i++) {
 			float u = m * cos(theta - float(i) * third);
+			vec2 b = slug_PointAt(p1, a, c, clamp(u + shift, 0.0, 1.0));
 
-			best = min(best, slug_DistanceAt(p1, a, c, clamp(u + shift, 0.0, 1.0)));
+			if(dot(b, b) < dot(best, best)) best = b;
 		}
 	}
 
 	return best;
+}
+
+// Distance from the origin to the quadratic p1, p2, p3 (points already relative to the pixel).
+float slug_DistanceToCurve(vec2 p1, vec2 p2, vec2 p3) {
+	return length(slug_ClosestOnCurve(p1, p2, p3));
 }
 
 // A stroke shape's curves are a centerline; a point is covered within radius em of the nearest
@@ -836,11 +842,14 @@ float slug_DistanceToCurve(vec2 p1, vec2 p2, vec2 p3) {
 //
 // out distance: the em distance to the nearest centerline curve (the minimum above), or 1e30 when
 // no curve was within reach (such a fragment's coverage is 0).
+// out toCurve: the em vector from the sample to that nearest point (zero when none was in reach);
+// -toCurve / distance is the distance's gradient, for exact normals of distance-based surfaces.
 float slug_RenderStroke(
 	slug_Shape shape,
 	slug_Fragment frag,
 	float radius,
 	out float distance,
+	out vec2 toCurve,
 	out int totalIterations
 ) {
 	vec2 emsPerPixel = abs(frag.emJacobian[0]) + abs(frag.emJacobian[1]);
@@ -869,6 +878,7 @@ float slug_RenderStroke(
 	// Curve points are taken relative to the pixel, so the cutoff is relative too.
 	float cutoff = -radius - emPerPixel;
 	float d = 1e30;
+	vec2 nearest = vec2(0.0);
 	int iters = 0;
 
 	for(int band = first; band <= last; band++) {
@@ -891,14 +901,33 @@ float slug_RenderStroke(
 
 			iters++;
 
-			d = min(d, slug_DistanceToCurve(p12.xy, p12.zw, p3));
+			vec2 closest = slug_ClosestOnCurve(p12.xy, p12.zw, p3);
+			float dc = length(closest);
+
+			if(dc < d) {
+				d = dc;
+				nearest = closest;
+			}
 		}
 	}
 
 	totalIterations = iters;
 	distance = d;
+	toCurve = nearest;
 
 	return clamp((radius - d) / emPerPixel + 0.5, 0.0, 1.0);
+}
+
+float slug_RenderStroke(
+	slug_Shape shape,
+	slug_Fragment frag,
+	float radius,
+	out float distance,
+	out int totalIterations
+) {
+	vec2 toCurve;
+
+	return slug_RenderStroke(shape, frag, radius, distance, toCurve, totalIterations);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -1000,8 +1029,7 @@ vec2 osgSlug_FragmentEmCoordHook(vec2 emCoord, inout vec2 emsPerPixel, int effec
 // fx.gradientId, PatternInfo::transform in geom.gradientMeta.yzw = (xx, yx, xy) and
 // geom.gradientTransform.xyz = (yy, dx, dy), and reflect bits in geom.gradientTransform.w
 // (1 = X, 2 = Y). The atlas-level half - the cell and a copy of the tile shape's band data - is
-// the osgSlug::atlas.patterns entry. Redeclared here because fragment shader objects never get
-// SHADER_TYPES (see SHADER_PICK_FRAG's LayerBuffer comment).
+// the osgSlug::atlas.patterns entry, declared here since only pattern sampling reads it.
 #pragma import_defines ( OSGSLUG_WITH_PATTERNS )
 
 #ifdef OSGSLUG_WITH_PATTERNS
@@ -1125,7 +1153,9 @@ float osgSlug_CoverageFill(out float maskFill, out float strokeDistance, out int
 // #pragma osgSlug fragment - SHADER_FRAGMENT_EMCOORD plus a default (identity passthrough)
 // osgSlug_FragmentEmCoordHook body, merged into one pragma - see Atlas.hpp's declaration comment
 // for the safety invariant (exactly one shader object per Program may ever pull this).
-const std::string Atlas::SHADER_FRAGMENT = SHADER_FRAGMENT_EMCOORD + R"(
+const std::string Atlas::SHADER_FRAGMENT = R"(
+#pragma osgSlug fragment_emcoord
+
 vec2 osgSlug_FragmentEmCoordHook(vec2 emCoord, inout vec2 emsPerPixel, int effectId, float time) {
 	return emCoord;
 }
@@ -1134,6 +1164,7 @@ vec2 osgSlug_FragmentEmCoordHook(vec2 emCoord, inout vec2 emsPerPixel, int effec
 const std::string Atlas::SHADER_VERT = R"(
 #version 430 core
 
+#pragma osgSlug layer_types
 #pragma osgSlug vertex,vertex_lib,vertex_main
 
 // AA margin in PIXELS, pushed outward at the last moment before rasterization (see main()).
@@ -1145,9 +1176,11 @@ const float OSGSLUG_MARGIN_PX = 1.5;
 layout(location = 0) in vec4 a_position; // xyz = world pos (TRUE corner), w = layer index (1-based)
 layout(location = 1) in vec4 a_emCoord; // xy = em-coord (TRUE bounds), zw = UV [0,1]
 
+#pragma import_defines ( OSGSLUG_AXIS_PER_VERTEX )
+
 #ifdef OSGSLUG_AXIS_PER_VERTEX
-// Real per-vertex tangent frame (SubdividedDrawable, curved custom posFn only) - see
-// Atlas::createSubdividedProgram() and SubdividedDrawable::compile(). Same meaning as
+// Real per-vertex tangent frame (SubdividedDrawable, curved custom posFn only; it sets this
+// StateSet define in SubdividedDrawable::compile()). Same meaning as
 // osgSlug_LayerData's axisX/axisY, just supplied per-vertex instead of per-layer, since a
 // curved surface's true em<->world rate/direction varies continuously over (u,v) - a single
 // per-layer constant is only exact for a flat, uniformly-scaled quad.
@@ -1247,6 +1280,7 @@ void main() {
 const std::string Atlas::SHADER_VERT_DECAL = R"(
 #version 430 core
 
+#pragma osgSlug atlas_types
 #pragma osgSlug vertex,vertex_lib,vertex_main
 
 // Vertex layout (set by DecalDrawable::compile()):
@@ -2050,25 +2084,9 @@ uniform bool osgSlug_textMode;
 // on the same drawable.
 uniform int osgSlug_layerMask;
 
-// Private re-declaration of LayerBuffer (see SHADER_TYPES): needed here because this fragment
-// shader's own shader object never gets SHADER_TYPES prepended (only the vertex shader does - see
-// makeVertShader() in Atlas::createProgram()). GLSL requires each shader object/stage to
-// redeclare the buffer blocks it uses; this is normal, not a hack - see SHADER_LIB_MASK's own
-// identical redeclaration for precedent. Only used to recover transformData.w (this layer's own
-// pick ID, 0 = not pickable - see ShapeDrawable::setLayerPickID()) via geom.layerIndex.
-struct osgSlug_LayerData {
-	vec4 color;
-	vec4 gradientMeta;
-	vec4 gradientTransform;
-	vec4 effectData;
-	vec4 transformData;
-	vec4 axisX; // MUST stay member-identical to SHADER_TYPES' declaration (GL links by block
-	vec4 axisY; // layout) - see the expand-removal / GPU-live margin work
-};
-
-layout(std430, binding = @osgSlug::layers@) readonly buffer LayerBuffer {
-	osgSlug_LayerData layers[];
-};
+// LayerBuffer, only to recover transformData.w (this layer's own pick ID, 0 = not pickable - see
+// ShapeDrawable::setLayerPickID()) via geom.layerIndex.
+#pragma osgSlug layer_types
 
 out vec4 fragColor;
 
@@ -2350,26 +2368,10 @@ void main() {
 // sources are expanded recursively).
 const std::string Atlas::SHADER_LIB_MASK = R"(
 
-// Private re-declaration of LayerBuffer (see SHADER_TYPES): needed here because this fragment
-// hook's shader object never gets SHADER_TYPES prepended (that only happens for the vertex
-// shader - see makeVertShader() in Atlas::createProgram()). GLSL requires each shader
-// object/stage to redeclare the buffer blocks it uses; this is normal, not a hack. Only used
-// to recover transformData.xy (each layer's own canvas-space origin) via geom.layerIndex,
-// which osgSlug_Mask_CoverageFor's callers need and osgSlug_MaskData deliberately does not
-// carry (see its comment in SHADER_LIB_FRAGMENT).
-struct osgSlug_LayerData {
-	vec4 color;
-	vec4 gradientMeta;
-	vec4 gradientTransform;
-	vec4 effectData;
-	vec4 transformData;
-	vec4 axisX; // MUST stay member-identical to SHADER_TYPES' declaration (GL links by block
-	vec4 axisY; // layout) - see the expand-removal / GPU-live margin work
-};
-
-layout(std430, binding = @osgSlug::layers@) readonly buffer LayerBuffer {
-	osgSlug_LayerData layers[];
-};
+// LayerBuffer, only to recover transformData.xy (each layer's own canvas-space origin) via
+// geom.layerIndex, which osgSlug_Mask_CoverageFor's callers need and osgSlug_MaskData
+// deliberately does not carry (see its comment in SHADER_LIB_FRAGMENT).
+#pragma osgSlug layer_types
 
 // This fragment's own layer's canvas-space origin. Exposed as a function (not just the
 // LayerBuffer declaration above) so OTHER hooks that only need this one value - e.g. a custom
@@ -2704,11 +2706,10 @@ osg::Program* Atlas::createProgram(const ProgramSpec& spec, const HookList& hook
 		);
 	}
 
-	// The vertex hook unit gets the SAME `types` splice as the main unit: a hook is free to read
-	// whatever SSBO/struct vocabulary its host pipeline declares, and a hook that ignores it costs
-	// nothing but a few unused declarations.
-	program->addShader(makeVertShader(spec.vertMain, spec.types));
-	program->addShader(makeVertShader(*vertEffects, spec.types));
+	// Each unit declares its own SSBO vocabulary by pragma (SHADER_VERT pulls layer_types,
+	// SHADER_VERT_DECAL atlas_types); a vertex hook that reads one pulls it in itself.
+	program->addShader(osgx::cachedShader(osg::Shader::VERTEX, osgx::resolveShaderLibs(spec.vertMain)));
+	program->addShader(osgx::cachedShader(osg::Shader::VERTEX, osgx::resolveShaderLibs(*vertEffects)));
 
 	// An empty fragMain means the caller links its own private fragment stage (PathDrawable's
 	// Miter mode) - it has no osgSlug_FragmentHook/FragmentExtHook/MaskHook entry points to
@@ -2724,11 +2725,11 @@ osg::Program* Atlas::createProgram(const ProgramSpec& spec, const HookList& hook
 }
 
 osg::Program* Atlas::createDefaultProgram(const HookList& hooks) {
-	return createProgram({.vertMain = SHADER_VERT, .types = SHADER_TYPES, .fragMain = SHADER_FRAG}, hooks);
+	return createProgram({.vertMain = SHADER_VERT, .fragMain = SHADER_FRAG}, hooks);
 }
 
 osg::Program* Atlas::createPickProgram(const HookList& hooks) {
-	return createProgram({.vertMain = SHADER_VERT, .types = SHADER_TYPES, .fragMain = SHADER_PICK_FRAG}, hooks);
+	return createProgram({.vertMain = SHADER_VERT, .fragMain = SHADER_PICK_FRAG}, hooks);
 }
 
 osg::StateSet* Atlas::createDefaultStateSet(HookList hooks) const {
@@ -2858,29 +2859,13 @@ osg::StateSet* Atlas::createDefaultStateSet(HookList hooks) const {
 }
 
 osg::Program* Atlas::createDecalProgram(HookList hooks) const {
-	// Inject only SHADER_ATLAS_TYPES; the decal shader declares osgSlug_DecalLayerData at the
+	// SHADER_VERT_DECAL pulls only atlas_types and declares osgSlug_DecalLayerData at the
 	// osgSlug::layers slot itself, in place of the standard osgSlug_LayerData.
 	return createProgram(
 		{
 			.vertMain = SHADER_VERT_DECAL,
-			.types = SHADER_ATLAS_TYPES,
 			.fragMain = SHADER_FRAG,
 			.maskHook = SHADER_MASK_FRAGMENT_HOOK_DECAL
-		},
-		hooks
-	);
-}
-
-osg::Program* Atlas::createSubdividedProgram(HookList hooks) const {
-	// Same SHADER_VERT/SHADER_TYPES as createDefaultProgram() - just one #define ahead of it, so
-	// main() reads axisX/axisY from a_axisX/a_axisY (per-vertex) instead of ld.axisX/ld.axisY
-	// (per-layer). One source of truth for the shader body either way; see the
-	// OSGSLUG_AXIS_PER_VERTEX guards in SHADER_VERT.
-	return createProgram(
-		{
-			.vertMain = SHADER_VERT,
-			.types = "#define OSGSLUG_AXIS_PER_VERTEX\n" + SHADER_TYPES,
-			.fragMain = SHADER_FRAG
 		},
 		hooks
 	);

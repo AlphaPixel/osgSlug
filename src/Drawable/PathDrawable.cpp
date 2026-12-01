@@ -69,8 +69,6 @@ struct PathDrawableViewportCallback: public osg::NodeCallback {
 //   which is not true for Stamp mode (its rate is u_halfWidth * 2). Rotate about
 //   points[gl_InstanceID].xy by hand instead. See SHADER_VERTEX_MAIN's note.
 static const std::string PATH_COMMON = R"GLSL(
-	#version 430 core
-
 	#pragma osgSlug vertex,vertex_lib,vertex_main
 
 	uniform float u_halfWidth;
@@ -117,8 +115,7 @@ static const std::string PATH_COMMON = R"GLSL(
 	}
 )GLSL";
 
-// Mitered per-segment quad geometry; used by Miter and Sluggit. Append PATH_MITER_MAIN or
-// PATH_SLUGGIT_MAIN to PATH_COMMON + this to form a complete shader.
+// Mitered per-segment quad geometry; used by Miter and Sluggit (#pragma osgSlug path_miter_geom).
 static const std::string PATH_MITER_GEOM = R"GLSL(
 	const float MAX_MITER = 4.0; // matches PATH_MAX_MITER (C++, computeBoundingBox())
 
@@ -305,6 +302,10 @@ static const std::string PATH_MITER_GEOM = R"GLSL(
 // frame it gets is the honest one anyway: axisX along the segment, axisY across its width, with
 // each w carrying that direction's true world-units-per-uv-unit rate.
 static const char* PATH_MITER_MAIN = R"GLSL(
+	#version 430 core
+
+	#pragma osgSlug path_common,path_miter_geom
+
 	out vec2 v_uv;
 
 	void main() {
@@ -418,6 +419,10 @@ static const std::string PATH_EM_SCALE = R"GLSL(
 // which bends those lines slightly at the quad's diagonal: by about d * turn / 2 world units at an
 // offset d from the centerline.
 static const std::string PATH_SLUGGIT_MAIN = R"GLSL(
+	#version 430 core
+
+	#pragma osgSlug path_common,path_em_scale,path_miter_geom
+
 	uniform vec4 u_emCorners; // x=emX0, y=emY0, z=emX1, w=emY1
 	uniform vec4 u_bandTransform; // x=bandScaleX, y=bandScaleY, z=bandOffsetX, w=bandOffsetY
 	uniform vec4 u_shapeData; // x=bandTexX, y=bandTexY, z=bandMaxX, w=bandMaxY
@@ -688,6 +693,10 @@ static const char* PATH_SLUGGIT_FRAG_HOOK = R"GLSL(
 // the hook RESULT's post-hook frame - a hook that displaces or reorients the stamp changes its
 // screen-space footprint (see DEPTH_DRIFT_HOOK in pyosgslug-particles.py).
 static const char* PATH_STAMP_VERT = R"GLSL(
+	#version 430 core
+
+	#pragma osgSlug path_common,path_em_scale
+
 	uniform vec4 u_emCorners; // x=emX0, y=emY0, z=emX1, w=emY1
 	uniform vec4 u_bandTransform;
 	uniform vec4 u_shapeData;
@@ -752,6 +761,10 @@ static const char* PATH_STAMP_VERT = R"GLSL(
 // its own table with a wider record (bandTransform/shapeData/originData/emCorners) that AtlasShapeData
 // doesn't have room for.
 static const char* PATH_STAMP_TABLE_VERT = R"GLSL(
+	#version 430 core
+
+	#pragma osgSlug path_common,path_em_scale
+
 	// points[].w is the 0-based index into this table; PATH_COMMON declares the points SSBO
 	// itself.
 	struct osgSlug_ShapeTableData {
@@ -879,6 +892,18 @@ static const char* PATH_SDF_FRAG = R"GLSL(
 		fragColor = vec4(1.0, 1.0, 1.0, alpha);
 	}
 )GLSL";
+
+// PathDrawable's vertex-main pieces, in the order the mains request them (catalog order is
+// splice order).
+void registerPathShaderLibs() {
+	const osgx::ShaderLib libs[] = {
+		{"path_common", {}, PATH_COMMON},
+		{"path_em_scale", {}, PATH_EM_SCALE},
+		{"path_miter_geom", {}, PATH_MITER_GEOM}
+	};
+
+	osgx::registerShaderLibs("osgSlug", libs);
+}
 
 // ---------------------------------------------------------------------------
 // Implementation
@@ -1245,8 +1270,7 @@ void PathDrawable::compile() {
 			// hook - a caller's own FragmentHook still wins. See the string's own comment.
 			prog = Atlas::createProgram(
 				{
-					.vertMain = PATH_COMMON + PATH_EM_SCALE +
-						(multiShape ? PATH_STAMP_TABLE_VERT : PATH_STAMP_VERT),
+					.vertMain = multiShape ? PATH_STAMP_TABLE_VERT : PATH_STAMP_VERT,
 					.fragMain = Atlas::SHADER_FRAG,
 					.fragHook = PATH_STAMP_FRAG_HOOK
 				},
@@ -1259,7 +1283,7 @@ void PathDrawable::compile() {
 			// hook - a caller's own FragmentHook still wins. See the string's own comment.
 			prog = Atlas::createProgram(
 				{
-					.vertMain = PATH_COMMON + PATH_EM_SCALE + PATH_MITER_GEOM + PATH_SLUGGIT_MAIN,
+					.vertMain = PATH_SLUGGIT_MAIN,
 					.fragMain = Atlas::SHADER_FRAG,
 					.fragHook = PATH_SLUGGIT_FRAG_HOOK
 				},
@@ -1429,7 +1453,7 @@ void PathDrawable::compile() {
 	else { // Miter - analytical fwidth SDF, no atlas
 		// An empty fragMain means createProgram() links NO osgSlug fragment stack, leaving the
 		// private one below as this Program's only fragment unit. The vertex hook still applies.
-		prog = Atlas::createProgram({.vertMain = PATH_COMMON + PATH_MITER_GEOM + PATH_MITER_MAIN}, _hooks);
+		prog = Atlas::createProgram({.vertMain = PATH_MITER_MAIN}, _hooks);
 
 		prog->addShader(new osg::Shader(osg::Shader::FRAGMENT, PATH_SDF_FRAG));
 
