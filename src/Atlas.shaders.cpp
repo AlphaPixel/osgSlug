@@ -1001,12 +1001,76 @@ float slug_RenderUnitSquare(vec2 renderCoord, vec2 pixelsPerEm, out int totalIte
 #endif
 )";
 
+// #pragma osgSlug pattern_lib - fill patterns (slughorn::PatternInfo): the atlas pattern table and
+// osgSlug_PatternFill(), over slug_lib (pulled in). Free of osgSlug's interface blocks, so any
+// shader with the Atlas's default StateSet can sample a pattern; coverage_lib pulls it in for
+// osgSlug's own drawables.
+const std::string Atlas::SHADER_LIB_PATTERN = R"(
+
+#pragma osgSlug slug_lib
+
+// Gated by OSGSLUG_WITH_PATTERNS (set by Atlas::createDefaultStateSet() only when the Atlas has
+// patterns, same as OSGSLUG_WITH_SDF): without it nothing below exists, so a caller gates its own
+// use the same way. The atlas-level half - the cell and a copy of the tile shape's band data - is
+// the osgSlug::atlas.patterns entry.
+#pragma import_defines ( OSGSLUG_WITH_PATTERNS )
+
+#ifdef OSGSLUG_WITH_PATTERNS
+struct osgSlug_AtlasPatternData {
+	vec4 cell; // xy = cell origin, zw = cell size, in the tile shape's em-space
+	vec4 bandTransform; // the tile shape's, as in osgSlug_AtlasShapeData
+	vec4 shapeData; // the tile shape's, as in osgSlug_AtlasShapeData
+};
+
+layout(std430, binding = @osgSlug::atlas.patterns@) readonly buffer AtlasPatternBuffer {
+	osgSlug_AtlasPatternData atlasPatterns[];
+};
+
+// One layer's pattern: which atlas pattern, and PatternInfo::transform (region em -> tile em).
+struct osgSlug_Pattern {
+	int index; // into atlasPatterns (Layer::patternId - 1)
+	mat2 transform; // linear part, columns (xx, yx) and (xy, yy)
+	vec2 offset; // (dx, dy)
+	int reflectBits; // 1 = reflect alternate cells in X, 2 = in Y
+};
+
+// Coverage [0,1] of the pattern's tile at frag, the REGION's em coordinate and em Jacobian. The
+// tile's em-per-pixel rate is derived from the transform's linear part rather than fwidth(), which
+// would blow up where the cell remap jumps at every cell seam.
+float osgSlug_PatternFill(osgSlug_Pattern pattern, slug_Fragment frag, out int iterations) {
+	osgSlug_AtlasPatternData pd = atlasPatterns[pattern.index];
+
+	vec2 p = pattern.transform * frag.renderCoord + pattern.offset;
+	vec2 size = pd.cell.zw;
+	vec2 q = p - pd.cell.xy;
+	vec2 k = floor(q / size);
+
+	q -= k * size;
+
+	if((pattern.reflectBits & 1) != 0 && mod(k.x, 2.0) != 0.0) q.x = size.x - q.x;
+	if((pattern.reflectBits & 2) != 0 && mod(k.y, 2.0) != 0.0) q.y = size.y - q.y;
+
+	vec2 emsPerPixel = abs(frag.emJacobian[0]) + abs(frag.emJacobian[1]);
+	vec2 tileEmsPerPixel =
+		abs(pattern.transform[0]) * emsPerPixel.x +
+		abs(pattern.transform[1]) * emsPerPixel.y;
+
+	return slug_Render(
+		slug_Shape(pd.bandTransform, ivec2(pd.shapeData.xy), ivec2(pd.shapeData.zw)),
+		slug_Fragment(pd.cell.xy + q, slug_EmJacobian(tileEmsPerPixel)),
+		iterations
+	);
+}
+#endif
+)";
+
 // osgSlug_CoverageFill(), which wraps the slug_ core (slug_lib, pulled in here) with the exact
 // early-mask-discard-then-fill sequence main() (SHADER_FRAG) itself uses, plus fill patterns
-// (osgSlug_PatternFill). Always linked into SHADER_FRAG via #pragma osgSlug coverage_lib (see its
-// own pull-in comment there) - factored out into its own catalog entry, not just left inline, so
-// osgSlug's pick fragment shader can pull in the SAME functions and get byte-identical coverage
-// decisions instead of re-deriving Slug's own math a second time.
+// (osgSlug_PatternFill(), pattern_lib, also pulled in here). Always linked into SHADER_FRAG via
+// #pragma osgSlug coverage_lib (see its own pull-in comment there) - factored out into its own
+// catalog entry, not just left inline, so osgSlug's pick fragment shader can pull in the SAME
+// functions and get byte-identical coverage decisions instead of re-deriving Slug's own math a
+// second time.
 // Prerequisites (the consuming shader must already have, BEFORE this pragma): #pragma osgSlug
 // fragment_emcoord (geom/fx blocks + osgSlug_MaskHookData), `uniform float
 // osg_SimulationTime;`, `uniform bool osgSlug_textMode;`.
@@ -1021,58 +1085,7 @@ float osgSlug_MaskHook(osgSlug_MaskHookData data);
 vec2 osgSlug_FragmentEmCoordHook(vec2 emCoord, inout vec2 emsPerPixel, int effectId, float time);
 
 #pragma osgSlug slug_lib
-
-// Fill patterns (slughorn::PatternInfo), gated by OSGSLUG_WITH_PATTERNS (set by
-// Atlas::createDefaultStateSet() only when the Atlas has patterns, same as OSGSLUG_WITH_SDF).
-//
-// A pattern layer's paint slot (see PaintData in Drawable/Util.hpp) carries -patternId in
-// fx.gradientId, PatternInfo::transform in geom.gradientMeta.yzw = (xx, yx, xy) and
-// geom.gradientTransform.xyz = (yy, dx, dy), and reflect bits in geom.gradientTransform.w
-// (1 = X, 2 = Y). The atlas-level half - the cell and a copy of the tile shape's band data - is
-// the osgSlug::atlas.patterns entry, declared here since only pattern sampling reads it.
-#pragma import_defines ( OSGSLUG_WITH_PATTERNS )
-
-#ifdef OSGSLUG_WITH_PATTERNS
-struct osgSlug_AtlasPatternData {
-	vec4 cell; // xy = cell origin, zw = cell size, in the tile shape's em-space
-	vec4 bandTransform; // the tile shape's, as in osgSlug_AtlasShapeData
-	vec4 shapeData; // the tile shape's, as in osgSlug_AtlasShapeData
-};
-
-layout(std430, binding = @osgSlug::atlas.patterns@) readonly buffer AtlasPatternBuffer {
-	osgSlug_AtlasPatternData atlasPatterns[];
-};
-
-// Coverage [0,1] of pattern `index`'s tile at region em-coordinate `em`. emsPerPixel is the
-// region's; the tile's is derived from the transform's linear part rather than fwidth(), which
-// would blow up where the cell remap jumps at every cell seam.
-float osgSlug_PatternFill(int index, vec2 em, vec2 emsPerPixel, out int iterations) {
-	osgSlug_AtlasPatternData pd = atlasPatterns[index];
-
-	vec2 col0 = geom.gradientMeta.yz; // (xx, yx)
-	vec2 col1 = vec2(geom.gradientMeta.w, geom.gradientTransform.x); // (xy, yy)
-	vec2 p = col0 * em.x + col1 * em.y + geom.gradientTransform.yz;
-
-	vec2 size = pd.cell.zw;
-	vec2 q = p - pd.cell.xy;
-	vec2 k = floor(q / size);
-
-	q -= k * size;
-
-	int reflectBits = int(geom.gradientTransform.w + 0.5);
-
-	if((reflectBits & 1) != 0 && mod(k.x, 2.0) != 0.0) q.x = size.x - q.x;
-	if((reflectBits & 2) != 0 && mod(k.y, 2.0) != 0.0) q.y = size.y - q.y;
-
-	vec2 tileEmsPerPixel = abs(col0) * emsPerPixel.x + abs(col1) * emsPerPixel.y;
-
-	return slug_Render(
-		slug_Shape(pd.bandTransform, ivec2(pd.shapeData.xy), ivec2(pd.shapeData.zw)),
-		slug_Fragment(pd.cell.xy + q, slug_EmJacobian(tileEmsPerPixel)),
-		iterations
-	);
-}
-#endif
+#pragma osgSlug pattern_lib
 
 // Computes Slug's own analytic fill coverage [0,1] for the CURRENT fragment, exactly like
 // main()'s own (former) inline computation - INCLUDING the same early mask discard (see
@@ -1097,8 +1110,8 @@ float osgSlug_CoverageFill(out float maskFill, out float strokeDistance, out int
 	vec2 emDy = dFdy(geom.emCoord);
 
 	// Patterns read geom.emCoord, like gradients - the coordinate the drawable authored, not
-	// osgSlug_FragmentEmCoordHook's - so the rate is kept before the hook can rewrite it.
-	vec2 paintEmsPerPixel = emsPerPixel;
+	// osgSlug_FragmentEmCoordHook's - so its Jacobian is kept before the hook can rewrite the rate.
+	mat2 paintEmJacobian = mat2(emDx, emDy);
 
 	maskFill = osgSlug_MaskHook(
 		osgSlug_MaskHookData(geom.emCoord, geom.uv, emsPerPixel, osg_SimulationTime)
@@ -1140,7 +1153,21 @@ float osgSlug_CoverageFill(out float maskFill, out float strokeDistance, out int
 	if(fx.gradientId < 0 && fill > 0.0) {
 		int tileIterations;
 
-		fill *= osgSlug_PatternFill(-fx.gradientId - 1, geom.emCoord, paintEmsPerPixel, tileIterations);
+		// The layer's paint slot carries -patternId in fx.gradientId, PatternInfo::transform in
+		// geom.gradientMeta.yzw = (xx, yx, xy) and geom.gradientTransform.xyz = (yy, dx, dy), and
+		// the reflect bits in geom.gradientTransform.w (see PaintData in Drawable/Util.hpp).
+		osgSlug_Pattern pattern = osgSlug_Pattern(
+			-fx.gradientId - 1,
+			mat2(geom.gradientMeta.yz, vec2(geom.gradientMeta.w, geom.gradientTransform.x)),
+			geom.gradientTransform.yz,
+			int(geom.gradientTransform.w + 0.5)
+		);
+
+		fill *= osgSlug_PatternFill(
+			pattern,
+			slug_Fragment(geom.emCoord, paintEmJacobian),
+			tileIterations
+		);
 
 		iterations += tileIterations;
 	}

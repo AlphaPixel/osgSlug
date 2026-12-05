@@ -192,10 +192,17 @@ public:
 	// shader outside osgSlug's drawables can evaluate atlas shapes directly. Contains bodies: at
 	// most one shader object per Program may pull it in.
 	static const std::string SHADER_LIB_SLUG;
-	// osgSlug_CoverageFill() (Slug's own analytic fill test, including the early mask-hook discard)
-	// and osgSlug_PatternFill(), over slug_lib (pulled in) - always linked via #pragma osgSlug
-	// coverage_lib in SHADER_FRAG, and reused verbatim by osgSlug's pick fragment shader so the
-	// two can never compute a different answer for the same fragment. See SHADER_FRAG's own
+	// #pragma osgSlug pattern_lib - fill patterns: the atlas pattern table (osgSlug::atlas.patterns),
+	// the osgSlug_Pattern struct (a layer's pattern index + PatternInfo::transform) and
+	// osgSlug_PatternFill(pattern, slug_Fragment), over slug_lib (pulled in). Free of osgSlug's
+	// interface blocks, so a shader outside osgSlug's drawables can sample a pattern; gated by the
+	// OSGSLUG_WITH_PATTERNS StateSet define (Atlas::createDefaultStateSet() sets it only when the
+	// Atlas has patterns), so callers gate their own use the same way. Contains bodies.
+	static const std::string SHADER_LIB_PATTERN;
+	// osgSlug_CoverageFill() (Slug's own analytic fill test, including the early mask-hook discard,
+	// and fill patterns via pattern_lib), over slug_lib (pulled in) - always linked via #pragma
+	// osgSlug coverage_lib in SHADER_FRAG, and reused verbatim by osgSlug's pick fragment shader so
+	// the two can never compute a different answer for the same fragment. See SHADER_FRAG's own
 	// #pragma osgSlug coverage_lib pull-in comment.
 	static const std::string SHADER_LIB_COVERAGE;
 	// osgSlug_SDF_Sample/Gradient/BevelNormal, osgSlug's "em coord" API over a baked tile - see
